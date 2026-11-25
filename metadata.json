@@ -1,6 +1,6 @@
 {
-  "name": "YLS3 V3 \u0027Pre-Lock-in\u0027",
-  "description": "An interactive assessment to help founders understand their creative type, strengths, and receive a personalized roadmap for their ideas.",
+  "name": "YLS3 V3 'Pre-Lock-in'",
+  "description": "Look back on 2026 and leave with one clear bet for Q1 2027.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
