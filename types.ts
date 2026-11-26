@@ -25,13 +25,14 @@ export enum Screen {
   // 3 · Your fuel
   Fuel = 13,
   Capacity = 14,
+  Analysis = 15, // "Reading between the lines" — AI call 1
   // 4 · Look ahead to Q1
-  Focus = 15,
-  Assumption = 16,
+  Focus = 16,
+  Assumption = 17,
   // Wrap-up
-  Review = 17,
-  Roadmap = 18,
-  Email = 19,
+  Review = 18,
+  Roadmap = 19, // AI call 2
+  Email = 20,
 }
 
 export type RouteChoice = 'app' | 'pdf';
@@ -105,12 +106,34 @@ export const EMPTY_ANSWERS: PlanAnswers = {
   email: '',
 };
 
-/** A suggested Q1 focus area (suggest → choose → refine). */
+/** A suggested Q1 focus area / opportunity (suggest → choose → refine). */
 export interface FocusSuggestion {
   id: string;
   emoji: string;
   title: string;
+  /** Why this fits them — tied to their strengths or answers. */
   why: string;
+  /** What it could look like by 31st March. */
+  byMarch: string;
+  /** Short label of the strength or answer it builds on, e.g. "your audience". */
+  basedOn?: string;
+}
+
+export interface Strength {
+  title: string;
+  evidence: string;
+}
+
+/** "Reading between the lines" — the personalised analysis (AI call 1 returns this as JSON). */
+export interface Analysis {
+  /** 2-3 sentences connecting answers across sections. */
+  noticed: string;
+  /** A few-word summary of their edge, used in context chips. */
+  edge: string;
+  strengths: Strength[];
+  opportunities: FocusSuggestion[];
+  holdBack: string[];
+  isFallback: boolean;
 }
 
 /** A suggested assumption the Q1 focus depends on. */

@@ -8,6 +8,7 @@ import {
   FocusSuggestion,
   AssumptionSuggestion,
   Reflection,
+  Analysis,
 } from './types';
 import {
   ROUTE_OPTIONS,
@@ -31,6 +32,8 @@ import {
   suggestFocusAreas,
   suggestAssumptions,
   buildRoadmap,
+  buildAnalysis,
+  shortFocus,
   parsePdf,
   sampleParsedPdf,
   FIELD_LABELS,
@@ -39,7 +42,7 @@ import {
   labelOf,
 } from './engine';
 import { CheckIcon, ArrowRightIcon, ArrowLeftIcon } from './icons';
-import { generateRoadmapPDF } from './roadmapPdf';
+import { PdfPreview } from './pdfPreview';
 
 // PROTOTYPE: no AI calls and no form submissions. Answers stay on the device.
 const PROTOTYPE_MODE = true;
@@ -59,11 +62,67 @@ const STEP_META: Partial<Record<Screen, { step: number }>> = {
   [Screen.Reflect2]: { step: 6 },
   [Screen.Fuel]: { step: 7 },
   [Screen.Capacity]: { step: 8 },
-  [Screen.Focus]: { step: 9 },
-  [Screen.Assumption]: { step: 10 },
-  [Screen.Review]: { step: 11 },
+  [Screen.Analysis]: { step: 9 },
+  [Screen.Focus]: { step: 10 },
+  [Screen.Assumption]: { step: 11 },
+  [Screen.Review]: { step: 12 },
 };
-const TOTAL_STEPS = 11;
+const TOTAL_STEPS = 12;
+
+// ==========================================
+// SAVE & RESUME (same device + browser)
+// PROTOTYPE: local only. Live: also write to the data store after each section.
+// ==========================================
+
+const STORAGE_KEY = 'yls3-session-v1';
+
+interface SavedSession {
+  answers: PlanAnswers;
+  screen: Screen;
+  parsedPdf: ParsedPdf | null;
+  analysis: Analysis | null;
+  roadmap: Roadmap | null;
+  savedAt: number;
+}
+
+const loadSession = (): SavedSession | null => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as SavedSession;
+    if (!saved?.answers || typeof saved.screen !== 'number' || saved.screen === Screen.Welcome) return null;
+    return { ...saved, answers: { ...EMPTY_ANSWERS, ...saved.answers } };
+  } catch {
+    return null;
+  }
+};
+
+const saveSession = (session: SavedSession) => {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    /* storage unavailable (e.g. private browsing) — the app still works */
+  }
+};
+
+const clearSession = () => {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+};
+
+const sectionName = (screen: Screen): string => {
+  if (screen <= Screen.Route) return 'getting started';
+  if (screen <= Screen.PdfConfirm) return 'uploading your template';
+  if (screen <= Screen.Reflect1) return 'About you';
+  if (screen <= Screen.Reflect2) return 'Look back on 2026';
+  if (screen <= Screen.Analysis) return 'Your fuel';
+  if (screen <= Screen.Assumption) return 'Look ahead to Q1';
+  if (screen === Screen.Review) return 'reviewing your answers';
+  return 'your Q1 roadmap';
+};
 const pad = (n: number) => String(n).padStart(2, '0');
 
 // Shared style tokens (copied from the KCL screens so the look stays identical)
@@ -437,18 +496,38 @@ const App: React.FC = () => {
   const [parsedPdf, setParsedPdf] = useState<ParsedPdf | null>(null);
   const [roadmap, setRoadmap] = useState<Roadmap | null>(null);
   const [loading, setLoading] = useState(false);
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [showPdf, setShowPdf] = useState(false);
+  const [resumable, setResumable] = useState<SavedSession | null>(() => loadSession());
 
   const [interstitialInsight, setInterstitialInsight] = useState<{ emoji: string; title?: string; insight: string } | null>(null);
   const [isTransitioning, setIsTransitioning] = useState(false);
 
-  // Save after every section. PROTOTYPE: local only. Live: write to the data store here.
+  // Save as they go. Skipped on the welcome screen so a saved session isn't overwritten before they choose.
   useEffect(() => {
-    try {
-      localStorage.setItem('yls3-answers', JSON.stringify(answers));
-    } catch {
-      /* storage unavailable — fine */
-    }
-  }, [answers]);
+    if (screen === Screen.Welcome) return;
+    saveSession({ answers, screen, parsedPdf, analysis, roadmap, savedAt: Date.now() });
+  }, [answers, screen, parsedPdf, analysis, roadmap]);
+
+  const resumeSession = () => {
+    if (!resumable) return;
+    const saved = resumable;
+    let target = saved.screen;
+    if ((target === Screen.Roadmap || target === Screen.Email) && !saved.roadmap) target = Screen.Review;
+    if (target === Screen.PdfConfirm && !saved.parsedPdf) target = Screen.PdfUpload;
+    setAnswers(saved.answers);
+    setParsedPdf(saved.parsedPdf);
+    setRoadmap(saved.roadmap);
+    setAnalysis(saved.analysis || (target === Screen.Analysis ? buildAnalysis(saved.answers) : null));
+    setResumable(null);
+    changeScreen(target);
+  };
+
+  const startFresh = () => {
+    clearSession();
+    setResumable(null);
+  };
 
   const changeScreen = (nextScreen: Screen) => {
     if (isTransitioning) return;
@@ -483,9 +562,13 @@ const App: React.FC = () => {
   const handleReset = () => {
     setIsTransitioning(true);
     setTimeout(() => {
+      clearSession();
+      setResumable(null);
       setAnswers(EMPTY_ANSWERS);
       setParsedPdf(null);
       setRoadmap(null);
+      setAnalysis(null);
+      setShowPdf(false);
       setInterstitialInsight(null);
       setLoading(false);
       setScreen(Screen.Welcome);
@@ -494,7 +577,21 @@ const App: React.FC = () => {
     }, 200);
   };
 
-  const focusSuggestions = useMemo(() => suggestFocusAreas(answers), [answers.stage, answers.struggles]);
+  const focusSuggestions = useMemo(
+    () => suggestFocusAreas(answers, analysis),
+    [analysis, answers.stage, answers.struggles]
+  );
+
+  /** PROTOTYPE stand-in for AI call 1 ("reading between the lines"), with a short loading moment. */
+  const goToAnalysis = () => {
+    const snapshot = answers;
+    setAnalysisLoading(true);
+    changeScreen(Screen.Analysis);
+    setTimeout(() => {
+      setAnalysis(buildAnalysis(snapshot));
+      setAnalysisLoading(false);
+    }, 2400);
+  };
   const chosenFocus = focusSuggestions.find((f) => f.id === answers.focusChoice);
   const focusTitle = chosenFocus?.title || answers.focusRefined || 'your Q1 focus';
   const assumptionSuggestions = useMemo(
@@ -510,6 +607,7 @@ const App: React.FC = () => {
     setLoading(true);
     setScreen(Screen.Roadmap);
     const chosenAssumption = assumptionSuggestions.find((s) => s.id === answers.assumptionChoice) || assumptionSuggestions[0];
+    if (!analysis) setAnalysis(buildAnalysis(answers)); // PDF route skips the analysis screen
     await new Promise((r) => setTimeout(r, 3600));
     setRoadmap(buildRoadmap(answers, focusTitle, chosenAssumption.testIdea));
     setLoading(false);
@@ -518,7 +616,14 @@ const App: React.FC = () => {
   const renderScreen = () => {
     switch (screen) {
       case Screen.Welcome:
-        return <WelcomeScreen onStart={() => changeScreen(Screen.Name)} />;
+        return (
+          <WelcomeScreen
+            onStart={() => changeScreen(Screen.Name)}
+            resumable={resumable}
+            onResume={resumeSession}
+            onStartFresh={startFresh}
+          />
+        );
 
       case Screen.Name:
         return (
@@ -719,8 +824,20 @@ const App: React.FC = () => {
             hours={answers.hours}
             onEnergy={(energy) => update({ energy })}
             onHours={(hours) => update({ hours })}
-            onNext={() => changeScreen(Screen.Focus)}
+            onNext={goToAnalysis}
             onBack={() => changeScreen(Screen.Fuel)}
+          />
+        );
+
+      case Screen.Analysis:
+        return (
+          <AnalysisScreen
+            analysis={analysis}
+            loading={analysisLoading}
+            name={answers.name}
+            onNext={() => changeScreen(Screen.Focus)}
+            onBack={() => changeScreen(Screen.Capacity)}
+            onEdit={() => changeScreen(Screen.Wins)}
           />
         );
 
@@ -729,10 +846,11 @@ const App: React.FC = () => {
         return (
           <FocusScreen
             answers={answers}
+            edge={analysis?.edge}
             suggestions={focusSuggestions}
             update={update}
             onNext={() => changeScreen(Screen.Assumption)}
-            onBack={() => changeScreen(Screen.Capacity)}
+            onBack={() => changeScreen(Screen.Analysis)}
           />
         );
 
@@ -763,8 +881,10 @@ const App: React.FC = () => {
         return (
           <RoadmapScreen
             roadmap={roadmap}
+            analysis={analysis}
             loading={loading}
             answers={answers}
+            onPreviewPdf={() => setShowPdf(true)}
             onContinueToEmail={() => changeScreen(Screen.Email)}
             onReview={() => changeScreen(Screen.Review)}
             onReset={handleReset}
@@ -776,6 +896,8 @@ const App: React.FC = () => {
           <EmailScreen
             answers={answers}
             roadmap={roadmap}
+            onPreviewPdf={() => setShowPdf(true)}
+            onComplete={clearSession}
             setEmail={(email) => update({ email })}
             onBack={() => changeScreen(Screen.Roadmap)}
             onReset={handleReset}
@@ -808,6 +930,9 @@ const App: React.FC = () => {
         </div>
       </main>
       <Footer />
+      {showPdf && roadmap && (
+        <PdfPreview answers={answers} analysis={analysis || buildAnalysis(answers)} roadmap={roadmap} onClose={() => setShowPdf(false)} />
+      )}
     </div>
   );
 };
@@ -816,14 +941,48 @@ const App: React.FC = () => {
 // WELCOME
 // ==========================================
 
-const WelcomeScreen: React.FC<{ onStart: () => void }> = ({ onStart }) => {
+const WelcomeScreen: React.FC<{
+  onStart: () => void;
+  resumable: SavedSession | null;
+  onResume: () => void;
+  onStartFresh: () => void;
+}> = ({ onStart, resumable, onResume, onStartFresh }) => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter') onStart();
+      if (e.key === 'Enter') (resumable ? onResume : onStart)();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onStart]);
+  }, [onStart, onResume, resumable]);
+
+  if (resumable) {
+    const name = resumable.answers.name;
+    return (
+      <div className="w-full animate-fade-in max-w-xl mx-auto text-center">
+        <div className="py-10 sm:py-14 space-y-6">
+          <div className="text-5xl apple-emoji">👋</div>
+          <div className="space-y-2">
+            <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight" style={{ textWrap: 'balance' }}>
+              Welcome back{name ? `, ${name}` : ''}
+            </h1>
+            <p className="text-slate-500 text-base sm:text-lg">
+              Your answers are saved. You were on <span className="font-semibold text-slate-700">{sectionName(resumable.screen)}</span>.
+            </p>
+          </div>
+          <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <Button onClick={onResume} className="w-full sm:w-auto py-3.5 px-8 text-base rounded-2xl">
+              <span>Pick up where I left off</span>
+              <ArrowRightIcon className="w-4 h-4" />
+            </Button>
+            <Button onClick={onStartFresh} variant="secondary" className="w-full sm:w-auto py-3.5 px-6 text-base rounded-2xl">
+              Start fresh
+            </Button>
+          </div>
+          <p className="text-xs text-slate-400">Saved on this device only.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full animate-fade-in max-w-xl mx-auto text-center">
@@ -1373,13 +1532,55 @@ const CapacityScreen: React.FC<{
 // 4 · LOOK AHEAD TO Q1 (SUGGEST → CHOOSE → REFINE)
 // ==========================================
 
+/** Small context chip shown above a question, instead of repeating answers in the subtitle. */
+const ContextChip: React.FC<{ emoji: string; label: string; text: string }> = ({ emoji, label, text }) => (
+  <div className="flex justify-center mb-3">
+    <span className="inline-flex items-center gap-1.5 max-w-full px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200/90 text-xs text-slate-600">
+      <span className="apple-emoji shrink-0">{emoji}</span>
+      <span className="font-semibold text-slate-800 shrink-0">{label}:</span>
+      <span className="truncate">{text}</span>
+    </span>
+  </div>
+);
+
+/** Expandable opportunity pill: tap to choose and reveal why it fits. */
+const OpportunityPill: React.FC<{
+  s: FocusSuggestion;
+  selected: boolean;
+  onSelect: () => void;
+}> = ({ s, selected, onSelect }) => (
+  <div className={`${CARD_BASE} ${selected ? CARD_ON : CARD_OFF} overflow-hidden`}>
+    <button type="button" onClick={onSelect} aria-expanded={selected} className="w-full p-4 sm:p-5 flex items-center gap-4 text-left cursor-pointer">
+      <span className="text-2xl sm:text-3xl apple-emoji shrink-0">{s.emoji}</span>
+      <div className="flex-grow min-w-0">
+        <h3 className="font-bold text-slate-900 text-sm sm:text-base">{s.title}</h3>
+        {s.basedOn && <p className="text-xs text-slate-500 mt-0.5">Builds on {s.basedOn}</p>}
+      </div>
+      <Indicator on={selected} />
+    </button>
+    {selected && (
+      <div className="px-4 sm:px-5 pb-4 sm:pb-5 -mt-1 grid gap-2.5 animate-fade-in">
+        <div className="p-3.5 rounded-xl bg-white border border-slate-200/80">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#10788b] block mb-1">Why this fits you</span>
+          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{s.why}</p>
+        </div>
+        <div className="p-3.5 rounded-xl bg-white border border-slate-200/80">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#10788b] block mb-1">What it could look like by March</span>
+          <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{s.byMarch}</p>
+        </div>
+      </div>
+    )}
+  </div>
+);
+
 const FocusScreen: React.FC<{
   answers: PlanAnswers;
+  edge?: string;
   suggestions: FocusSuggestion[];
   update: (p: Partial<PlanAnswers>) => void;
   onNext: () => void;
   onBack: () => void;
-}> = ({ answers, suggestions, update, onNext, onBack }) => {
+}> = ({ answers, edge, suggestions, update, onNext, onBack }) => {
   const chosen = suggestions.find((s) => s.id === answers.focusChoice);
   const { tryNext, nudge, ref } = useStoryNudge(
     answers.focusRefined,
@@ -1388,22 +1589,16 @@ const FocusScreen: React.FC<{
   );
   const subtitle =
     answers.clarity === 'not-yet'
-      ? "Based on what you've shared, here are three directions worth exploring. Pick one — or write your own."
-      : "Based on what you've shared, here are three options. Pick the closest, then make it yours.";
+      ? 'A few directions worth exploring. Tap one to see why — or write your own.'
+      : 'Tap an option to see why it fits, then make it yours.';
 
   return (
     <div className="w-full max-w-2xl mx-auto py-6 sm:py-8 animate-fade-in">
+      {edge && <ContextChip emoji="✨" label="Your edge" text={edge} />}
       <QuestionHeader badge="4 · Look ahead to Q1" title="What could your one focus be for Q1?" subtitle={subtitle} />
       <div className="space-y-3 mb-6">
         {suggestions.map((s) => (
-          <OptionRow
-            key={s.id}
-            emoji={s.emoji}
-            label={s.title}
-            description={s.why}
-            selected={answers.focusChoice === s.id}
-            onClick={() => update({ focusChoice: s.id })}
-          />
+          <OpportunityPill key={s.id} s={s} selected={answers.focusChoice === s.id} onSelect={() => update({ focusChoice: s.id })} />
         ))}
         <OptionRow
           emoji="✏️"
@@ -1419,11 +1614,7 @@ const FocusScreen: React.FC<{
             id="focus-refine"
             label="Make it yours"
             helper="By 31st March 2027, I will have…"
-            placeholder={
-              chosen
-                ? `e.g. ${chosen.title.replace(/^./, (c) => c.toUpperCase())} — ${chosen.why.split('.')[0].toLowerCase()}`
-                : 'e.g. Landed 3 independent stockists in London'
-            }
+            placeholder={chosen ? `e.g. ${chosen.byMarch}` : 'e.g. Landed 3 independent stockists in London'}
             value={answers.focusRefined}
             onChange={(focusRefined) => update({ focusRefined })}
             textareaRef={ref}
@@ -1451,10 +1642,11 @@ const AssumptionScreen: React.FC<{
   );
   return (
     <div className="w-full max-w-2xl mx-auto py-6 sm:py-8 animate-fade-in">
+      <ContextChip emoji="🎯" label="Your focus" text={shortFocus(answers.focusRefined || focusTitle)} />
       <QuestionHeader
         badge="4 · Look ahead to Q1"
         title="What has to be true for this to work?"
-        subtitle={`Every plan rests on a few things going right. For "${focusTitle}", which feels riskiest?`}
+        subtitle="Every plan rests on a few things going right. Which feels riskiest?"
       />
       <div className="space-y-3 mb-6">
         {suggestions.map((s) => (
@@ -1489,6 +1681,99 @@ const AssumptionScreen: React.FC<{
         </div>
       )}
       <NavRow onBack={onBack} onNext={tryNext} disabled={!answers.assumptionChoice} nextLabel="Review" />
+    </div>
+  );
+};
+
+// ==========================================
+// READING BETWEEN THE LINES (analysis)
+// ==========================================
+
+const AnalysisScreen: React.FC<{
+  analysis: Analysis | null;
+  loading: boolean;
+  name: string;
+  onNext: () => void;
+  onBack: () => void;
+  onEdit: () => void;
+}> = ({ analysis, loading, name, onNext, onBack, onEdit }) => {
+  if (loading || !analysis) {
+    return (
+      <div className="py-12 sm:py-16 text-center max-w-xl mx-auto space-y-6">
+        <Spinner emoji="🔍" />
+        <p className="text-slate-900 font-bold text-lg animate-fade-in">Reading between the lines...</p>
+        <p className="text-slate-500 text-sm">Connecting what worked, what didn't and what you have going for you.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="w-full max-w-2xl mx-auto py-6 sm:py-8 animate-fade-in">
+      <div className="mb-6 text-center">
+        <div className="text-4xl apple-emoji mb-3">🔍</div>
+        <SectionBadge>Reading between the lines</SectionBadge>
+        <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight" style={{ textWrap: 'balance' }}>
+          {name ? `${name}, here's our read on your 2026` : "Here's our read on your 2026"}
+        </h2>
+      </div>
+
+      <div className="p-6 sm:p-7 rounded-3xl border border-slate-200/90 bg-slate-50/50 mb-4">
+        <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500 block mb-2">What we noticed</span>
+        <p className="text-sm sm:text-base text-slate-800 leading-relaxed">{analysis.noticed}</p>
+        <button type="button" onClick={onEdit} className="mt-4 text-xs font-semibold text-[#10788b] hover:underline cursor-pointer">
+          Not quite right? Edit your answers
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+        <div className="p-5 sm:p-6 rounded-3xl border border-slate-200/90 bg-white">
+          <h3 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
+            <span className="apple-emoji">💪</span>
+            <span>Your strengths</span>
+          </h3>
+          <ul className="space-y-3">
+            {analysis.strengths.map((st, i) => (
+              <li key={i}>
+                <p className="font-bold text-slate-900 text-sm">{st.title}</p>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mt-0.5">{st.evidence}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="p-5 sm:p-6 rounded-3xl border border-teal-200/80 bg-teal-50/30">
+          <h3 className="text-base font-bold text-[#10788b] mb-3 flex items-center gap-2">
+            <span className="apple-emoji">🧭</span>
+            <span>Where this could take you</span>
+          </h3>
+          <ul className="space-y-3">
+            {analysis.opportunities.map((o) => (
+              <li key={o.id}>
+                <p className="font-bold text-slate-900 text-sm">{o.title}</p>
+                {o.basedOn && <p className="text-xs text-slate-500 mt-0.5">Builds on {o.basedOn}</p>}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-slate-500 mt-4 pt-3 border-t border-teal-200/60">You'll choose your Q1 focus next.</p>
+        </div>
+      </div>
+
+      {analysis.holdBack.length > 0 && (
+        <div className="p-5 sm:p-6 rounded-3xl border border-slate-200/90 bg-white mb-2">
+          <h3 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
+            <span className="apple-emoji">🚧</span>
+            <span>What could hold you back</span>
+          </h3>
+          <ul className="space-y-2.5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+            {analysis.holdBack.map((h, i) => (
+              <li key={i} className="flex items-start gap-3">
+                <span className="text-[#10788b] font-bold mt-0.5 shrink-0">→</span>
+                <span>{h}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <NavRow onBack={onBack} onNext={onNext} nextLabel="Choose your Q1 focus" />
     </div>
   );
 };
@@ -1783,18 +2068,19 @@ const ReviewScreen: React.FC<{
 // ROADMAP (KCL story reveal structure)
 // ==========================================
 
-const ROADMAP_STEPS = ['What we heard', 'Your Q1 focus', 'Your number', 'Your first week', 'Full roadmap'];
+const ROADMAP_STEPS = ['Your 2026 read', 'Your Q1 focus', 'Your number', 'Your first week', 'Full roadmap'];
 
 const RoadmapScreen: React.FC<{
   roadmap: Roadmap | null;
+  analysis: Analysis | null;
   loading: boolean;
   answers: PlanAnswers;
+  onPreviewPdf: () => void;
   onContinueToEmail: () => void;
   onReview: () => void;
   onReset: () => void;
-}> = ({ roadmap, loading, answers, onContinueToEmail, onReview, onReset }) => {
+}> = ({ roadmap, analysis, loading, answers, onPreviewPdf, onContinueToEmail, onReview, onReset }) => {
   const [step, setStep] = useState(0);
-  const [exporting, setExporting] = useState(false);
 
   if (loading) {
     return (
@@ -1805,14 +2091,6 @@ const RoadmapScreen: React.FC<{
   }
   if (!roadmap) return null;
 
-  const exportPdf = async () => {
-    setExporting(true);
-    try {
-      await generateRoadmapPDF(answers, roadmap);
-    } finally {
-      setExporting(false);
-    }
-  };
 
   const Bullets: React.FC<{ items: string[]; mark?: string }> = ({ items, mark = '✓' }) => (
     <ul className="space-y-3 text-sm sm:text-base text-slate-700 leading-relaxed">
@@ -1934,14 +2212,33 @@ const RoadmapScreen: React.FC<{
       {step === 0 && (
         <div key="s0" className="py-4 sm:py-6 space-y-6 animate-fade-in max-w-2xl mx-auto">
           <div className="text-center space-y-2 mb-2">
-            <span className="text-5xl apple-emoji block animate-scale-pop">👂</span>
+            <span className="text-5xl apple-emoji block animate-scale-pop">🔍</span>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-              {answers.name || 'Hey'}, here's what we heard
+              {answers.name || 'Hey'}, here's your 2026 in a nutshell
             </h2>
           </div>
-          <div className="p-6 sm:p-7 rounded-3xl border border-slate-200/90 bg-slate-50/50">
-            <Bullets items={roadmap.heard} />
-          </div>
+          {analysis ? (
+            <>
+              <div className="p-6 sm:p-7 rounded-3xl border border-slate-200/90 bg-slate-50/50">
+                <p className="text-sm sm:text-base text-slate-800 leading-relaxed">{analysis.noticed}</p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-2">
+                {analysis.strengths.map((st) => (
+                  <span
+                    key={st.title}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-semibold text-slate-800"
+                  >
+                    <span className="apple-emoji">💪</span>
+                    <span>{st.title}</span>
+                  </span>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="p-6 sm:p-7 rounded-3xl border border-slate-200/90 bg-slate-50/50">
+              <Bullets items={roadmap.heard} />
+            </div>
+          )}
           <SlideNav nextLabel="Your Q1 focus" />
         </div>
       )}
@@ -2017,9 +2314,9 @@ const RoadmapScreen: React.FC<{
               </Button>
             </div>
             <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
-              <Button onClick={exportPdf} disabled={exporting} variant="outline" className="w-full sm:w-auto py-4 px-5">
+              <Button onClick={onPreviewPdf} variant="outline" className="w-full sm:w-auto py-4 px-5">
                 <span className="apple-emoji text-base">📄</span>
-                <span>{exporting ? 'Preparing PDF...' : 'Download PDF'}</span>
+                <span>Preview PDF</span>
               </Button>
               <Button onClick={onContinueToEmail} className="w-full sm:w-auto py-4 px-7">
                 <span>Email Me My Roadmap</span>
@@ -2040,10 +2337,12 @@ const RoadmapScreen: React.FC<{
 const EmailScreen: React.FC<{
   answers: PlanAnswers;
   roadmap: Roadmap | null;
+  onPreviewPdf: () => void;
+  onComplete: () => void;
   setEmail: (v: string) => void;
   onBack: () => void;
   onReset: () => void;
-}> = ({ answers, roadmap, setEmail, onBack, onReset }) => {
+}> = ({ answers, roadmap, onPreviewPdf, onComplete, setEmail, onBack, onReset }) => {
   const [saved, setSaved] = useState(false);
   const [sending, setSending] = useState(false);
 
@@ -2051,11 +2350,11 @@ const EmailScreen: React.FC<{
     e.preventDefault();
     if (!answers.email.trim() || sending) return;
     setSending(true);
-    if (roadmap) await generateRoadmapPDF(answers, roadmap);
     // PROTOTYPE: nothing is sent. Live: save answers + roadmap to the data store and email the PDF.
     await new Promise((r) => setTimeout(r, 900));
     setSending(false);
     setSaved(true);
+    onComplete(); // finished — clear the saved session on this device
   };
 
   return (
@@ -2084,7 +2383,7 @@ const EmailScreen: React.FC<{
               <span>{sending ? 'Preparing your PDF...' : 'Send My Roadmap'}</span>
               <span className="apple-emoji">🚀</span>
             </Button>
-            {PROTOTYPE_MODE && <p className="text-xs text-slate-400">Prototype: the PDF downloads, but no email is sent.</p>}
+            {PROTOTYPE_MODE && <p className="text-xs text-slate-400">Prototype: no email is sent yet.</p>}
           </form>
           <div className="flex items-center justify-between max-w-md mx-auto pt-8 mt-6 border-t border-slate-100">
             <button
@@ -2107,9 +2406,17 @@ const EmailScreen: React.FC<{
             You're locked in{answers.name ? `, ${answers.name}` : ''}!
           </h2>
           <p className="text-slate-600 text-base max-w-md mx-auto">
-            Your Q1 roadmap PDF has downloaded. Go and enjoy the rest of the evening.
+            {PROTOTYPE_MODE
+              ? "In the live version your PDF lands in your inbox. Go and enjoy the rest of the evening."
+              : 'Your Q1 roadmap is on its way to your inbox. Go and enjoy the rest of the evening.'}
           </p>
           <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+            {roadmap && (
+              <Button onClick={onPreviewPdf}>
+                <span className="apple-emoji">📄</span>
+                <span>Preview & Download PDF</span>
+              </Button>
+            )}
             <Button onClick={onBack} variant="secondary">
               <ArrowLeftIcon className="w-4 h-4" />
               <span>View Roadmap</span>

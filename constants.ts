@@ -226,3 +226,30 @@ Return ONLY valid JSON with these keys:
 heard (3 short strings), focus, assumption, testThisJanuary,
 metric {metric, counter, why}, watchOuts (max 2), firstStep {action, timeEstimate}, ifThen.
 `;
+
+// ---------- AI PROMPT: "Reading between the lines" (AI call 1, live build) ----------
+// Returns JSON matching the Analysis type in types.ts. The rule-based buildAnalysis()
+// in engine.ts is the fallback if the call fails or times out.
+export const ANALYSIS_PROMPT_TEMPLATE = `
+You are Yenko, a warm, perceptive co-planner for early-stage founders aged 21-34.
+Read the founder's answers and tell them something useful they may not have noticed.
+
+Rules:
+- Connect at least two answers from different sections (e.g. what worked + what held them back).
+- Quote their own words where it helps. Never invent facts they didn't give you.
+- If answers are thin, say less rather than guess.
+- Supportive and honest, never harsh. No diagnosing or psychoanalysing. Plain, jargon-free UK English.
+- Opportunities must each grow out of a named strength and fit their stage, hours and energy.
+
+Founder answers (JSON):
+{ANSWERS_JSON}
+
+Return ONLY valid JSON:
+{
+  "noticed": "2-3 sentences on the pattern across their year",
+  "edge": "a 2-5 word summary of their edge",
+  "strengths": [{"title": "...", "evidence": "one sentence tied to their answers"}],   // 2-3
+  "opportunities": [{"id": "...", "emoji": "...", "title": "...", "why": "why this fits them", "byMarch": "what it could look like by 31 March", "basedOn": "the strength it builds on"}],   // 3
+  "holdBack": ["one or two honest, kind sentences on what could hold them back"]
+}
+`;

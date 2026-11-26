@@ -3,6 +3,7 @@ import {
   PlanAnswers,
   Reflection,
   FocusSuggestion,
+  Analysis,
   AssumptionSuggestion,
   Roadmap,
   ParsedPdf,
@@ -139,47 +140,249 @@ export function reflectOnYear(a: PlanAnswers): Reflection {
   };
 }
 
-// ---------- SUGGEST → CHOOSE → REFINE ----------
+// ---------- READING BETWEEN THE LINES (analysis) ----------
+// PROTOTYPE: rule-based stand-in for AI call 1. It connects answers across
+// sections (win → strength → opportunity; struggle → what could hold you back),
+// which is exactly what the live prompt (ANALYSIS_PROMPT) asks Gemini to do.
 
-const FOCUS_LIBRARY: Record<string, FocusSuggestion[]> = {
+type Opp = Omit<FocusSuggestion, 'id' | 'basedOn'>;
+
+const WIN_PHRASE: Record<string, string> = {
+  shipped: 'getting something out into the world',
+  customers: 'winning your first customers',
+  audience: 'building an audience',
+  network: 'the relationships you built',
+  skill: 'a new skill you picked up',
+  consistency: 'refusing to stop when it got hard',
+};
+
+const EDGE: Record<string, string> = {
+  shipped: 'you finish and ship',
+  customers: 'people say yes to you',
+  audience: 'audience-led growth',
+  network: 'opening doors through people',
+  skill: 'you learn fast',
+  consistency: 'staying power',
+};
+
+const STRUGGLE_PHRASE: Record<string, string> = {
+  priorities: 'too many priorities at once',
+  time: 'not enough time alongside everything else',
+  momentum: 'momentum that came and went',
+  focus: 'not knowing what to focus on',
+  customers: 'getting the right people to notice',
+  money: 'money',
+  alone: 'doing it all on your own',
+  energy: 'running low on energy',
+};
+
+const SURPRISE_CLAUSE: Record<string, string> = {
+  'customers-wanted': 'customers wanted something different from what you planned',
+  'took-longer': 'things took longer than you planned',
+  'cost-more': 'it cost more than you expected',
+  'less-capacity': 'you had less time and energy than you hoped',
+  'better-than-expected': 'something worked better than you expected',
+  people: 'other people shifted your plans',
+};
+
+const WIN_STRENGTH: Record<string, { title: string; evidence: string }> = {
+  shipped: { title: 'You finish things', evidence: 'You shipped or launched something this year. Many founders never get that far.' },
+  customers: { title: 'People already say yes to you', evidence: 'You won your first customers or users in 2026 — real proof, not a guess.' },
+  audience: { title: 'You can get attention', evidence: 'You grew an audience this year, which most early founders struggle with.' },
+  network: { title: 'You build relationships', evidence: 'You built a strong network in 2026 — a shortcut to customers, partners and advice.' },
+  skill: { title: 'You learn fast', evidence: 'You picked up a skill that changed how you build.' },
+  consistency: { title: 'Staying power', evidence: 'You kept going through a tough year. That matters more than any plan.' },
+};
+
+const FUEL_STRENGTH: Record<string, { title: string; evidence: string }> = {
+  industry: { title: 'You know your space', evidence: 'Your industry experience means you can spot what others miss.' },
+  skills: { title: 'You can build it yourself', evidence: 'Your hands-on skills mean you don’t have to wait on anyone to move.' },
+  audience: { title: 'A ready audience', evidence: 'You have people already following what you do.' },
+  customers: { title: 'Existing customers', evidence: 'You have people already buying or using it — your best source of insight.' },
+  network: { title: 'People to call on', evidence: 'You have friends, mentors and peers who can open doors.' },
+  team: { title: 'You’re not building alone', evidence: 'Having a collaborator makes hard quarters much easier.' },
+  savings: { title: 'Some runway', evidence: 'Having a budget gives you room to test things properly.' },
+};
+
+const early = (stage: string) => stage === 'idea' || stage === 'testing' || !stage;
+
+/** Opportunities that grow out of a strength, by stage. */
+const STRENGTH_OPP: Record<string, { early: Opp; later: Opp; basedOn: string }> = {
+  audience: {
+    basedOn: 'your audience',
+    early: { emoji: '📣', title: 'Use your audience to test demand', why: 'You’ve shown you can get attention. Pointing it at a simple waitlist or pre-order is the fastest proof people want this.', byMarch: 'A waitlist or first pre-orders from people who found you through your content.' },
+    later: { emoji: '📈', title: 'Turn your audience into sales proof', why: 'Your content already sells. That proof can open doors to partners, stockists or bigger customers.', byMarch: 'Your sales story turned into a one-page pitch and used to land 2-3 new partners.' },
+  },
+  shipped: {
+    basedOn: 'shipping in 2026',
+    early: { emoji: '🧪', title: 'Ship a small paid test', why: 'You’ve proven you can launch. A small paid version tells you more than any amount of feedback.', byMarch: 'A paid pilot or pre-sale with at least 5 people.' },
+    later: { emoji: '🛠️', title: 'Ship the one thing customers keep asking for', why: 'You know how to launch. Now let customer requests decide what goes out next.', byMarch: 'One improvement live that your customers asked for, and their reaction measured.' },
+  },
+  customers: {
+    basedOn: 'your first customers',
+    early: { emoji: '🗣️', title: 'Learn everything from your first users', why: 'Your first users are your best teachers. Their words will shape what you build and how you sell.', byMarch: '10 conversations with users and a clear list of what to change.' },
+    later: { emoji: '🔁', title: 'Grow repeat customers', why: 'People already buy from you. Getting them to come back is your cheapest growth.', byMarch: 'A simple way to bring customers back, and your repeat rate going up.' },
+  },
+  network: {
+    basedOn: 'your network',
+    early: { emoji: '🤝', title: 'Open doors through people you know', why: 'Warm introductions beat cold outreach. Your network is a shortcut to your first customers.', byMarch: '5 warm introductions to potential customers, partners or mentors.' },
+    later: { emoji: '🤝', title: 'Grow through partnerships', why: 'Your relationships can become distribution — people who already reach your customers.', byMarch: 'One partnership live that brings you new customers each month.' },
+  },
+  industry: {
+    basedOn: 'your industry experience',
+    early: { emoji: '🏢', title: 'Use your inside knowledge as your edge', why: 'You know how this space works. Lean on that to find the gap others can’t see.', byMarch: 'A clear positioning that explains why you, not a generic competitor.' },
+    later: { emoji: '🏢', title: 'Become the go-to name in your niche', why: 'Your experience makes you credible. Sharing what you know builds trust that sells.', byMarch: 'A regular piece of expert content and inbound interest from it.' },
+  },
+  skills: {
+    basedOn: 'your skills',
+    early: { emoji: '⚡', title: 'Build the first version yourself, fast', why: 'You don’t need to wait on anyone. Use your skills to get something real in front of people quickly.', byMarch: 'A working first version tested with real people.' },
+    later: { emoji: '⚙️', title: 'Systemise what’s working', why: 'You can build. Automating the repetitive parts frees you to focus on growth.', byMarch: 'Your weekly admin cut down, and that time moved to selling.' },
+  },
+  consistency: {
+    basedOn: 'your staying power',
+    early: { emoji: '📅', title: 'Turn persistence into a weekly rhythm', why: 'You don’t give up. A steady weekly rhythm turns that into visible progress.', byMarch: '12 weeks of protected build time, with a weekly check-in.' },
+    later: { emoji: '📅', title: 'Build a rhythm that lasts all year', why: 'You’ve got staying power. A sustainable pace means you keep it without burning out.', byMarch: 'A weekly routine you’ve kept for 12 weeks.' },
+  },
+  skill: {
+    basedOn: 'your new skill',
+    early: { emoji: '🧠', title: 'Put your new skill to work', why: 'You picked up something that changed how you build. Q1 is the time to use it on the core of your idea.', byMarch: 'Your new skill applied to one key part of the product or business.' },
+    later: { emoji: '🧠', title: 'Put your new skill to work', why: 'You picked up something that changed how you build. Use it where it moves revenue most.', byMarch: 'Your new skill applied to the part of the business that drives sales.' },
+  },
+};
+
+const STAGE_OPP: Record<string, Opp[]> = {
   idea: [
-    { id: 'validate', emoji: '🗣️', title: 'Prove the problem is real', why: 'Have 15 honest conversations with people who have the problem before building more.' },
-    { id: 'tiny-version', emoji: '🧪', title: 'Build the smallest test', why: 'Put a one-page or no-code version in front of people and see who bites.' },
-    { id: 'one-customer', emoji: '🎯', title: 'Pick one customer group', why: 'Narrow down who it is for so every decision gets easier.' },
+    { emoji: '🗣️', title: 'Prove the problem is real', why: 'Before building more, make sure people feel the problem enough to act.', byMarch: '15 honest conversations with people who have the problem.' },
+    { emoji: '🎯', title: 'Pick one customer group', why: 'Narrowing down who it’s for makes every other decision easier.', byMarch: 'One clear customer group and 3 places to reach them.' },
   ],
   testing: [
-    { id: 'ten-users', emoji: '🙋', title: 'Get it into 10 people’s hands', why: 'Real usage beats more opinions. Watch where people get stuck.' },
-    { id: 'one-feature', emoji: '✂️', title: 'Cut it to one core thing', why: 'Find the one part people actually value and drop the rest for now.' },
-    { id: 'pay-test', emoji: '💷', title: 'Test if people will pay', why: 'A pre-order, deposit or paid pilot tells you more than any survey.' },
+    { emoji: '🙋', title: 'Get it into 10 people’s hands', why: 'Real usage beats more opinions. Watch where people get stuck.', byMarch: '10 people using your test, and notes on where they got stuck.' },
+    { emoji: '💷', title: 'Test if people will pay', why: 'A pre-order or paid pilot tells you more than any survey.', byMarch: 'At least 5 people who’ve paid or committed.' },
   ],
   built: [
-    { id: 'retention', emoji: '🔁', title: 'Learn why people stay or leave', why: 'Talk to your most active and least active users this quarter.' },
-    { id: 'first-paying', emoji: '🧾', title: 'Land your first 10 paying customers', why: 'Turn usage into revenue with a small, clear offer.' },
-    { id: 'one-channel', emoji: '📣', title: 'Find one channel that works', why: 'Test a few ways to reach people, then double down on one.' },
+    { emoji: '🧾', title: 'Land your first 10 paying customers', why: 'Turn usage into revenue with a small, clear offer.', byMarch: '10 paying customers.' },
+    { emoji: '📣', title: 'Find one channel that works', why: 'Test a few ways to reach people, then double down on one.', byMarch: 'One channel bringing you customers every week.' },
   ],
   selling: [
-    { id: 'repeat', emoji: '🔁', title: 'Grow repeat customers', why: 'Your existing customers are your cheapest growth.' },
-    { id: 'systemise', emoji: '⚙️', title: 'Systemise what’s working', why: 'Write down and automate the bits that eat your time each week.' },
-    { id: 'capacity', emoji: '🧘', title: 'Grow without burning out', why: 'Set a pace and boundaries you can keep all year.' },
+    { emoji: '🔁', title: 'Grow repeat customers', why: 'Your existing customers are your cheapest growth.', byMarch: 'Your repeat rate measured and going up.' },
+    { emoji: '⚙️', title: 'Systemise what’s working', why: 'Write down and automate the bits that eat your time each week.', byMarch: 'Your weekly admin cut down, and that time moved to growth.' },
   ],
 };
 
-const STRUGGLE_FOCUS: Record<string, FocusSuggestion> = {
-  priorities: { id: 'one-priority', emoji: '🎯', title: 'Pick one priority and park the rest', why: 'You said too many priorities held you back. One clear bet for Q1 fixes that.' },
-  time: { id: 'rhythm', emoji: '📅', title: 'Build a weekly rhythm that fits around work', why: 'You said time was tight. A small, protected weekly slot beats big bursts.' },
-  customers: { id: 'reach', emoji: '📣', title: 'Find one reliable way to reach customers', why: 'You said getting attention was hard. One channel done well is enough for Q1.' },
-  energy: { id: 'sustainable', emoji: '🧘', title: 'Make progress without burning out', why: 'You said energy was a struggle. Q1 can be about pace as much as progress.' },
-  focus: { id: 'explore', emoji: '🧭', title: 'Run 3 small experiments to find your focus', why: 'You weren’t sure what to focus on. Let small tests decide for you.' },
-  alone: { id: 'support', emoji: '🤝', title: 'Find one person to build with', why: 'You said you were doing it alone. A collaborator or accountability partner changes everything.' },
+const STRUGGLE_OPP: Record<string, Opp & { basedOn: string }> = {
+  priorities: { basedOn: 'too many priorities', emoji: '🎯', title: 'Pick one priority and park the rest', why: 'Too many priorities held you back. One clear bet for Q1 fixes that.', byMarch: 'One focus delivered, and a written "not now" list you stuck to.' },
+  time: { basedOn: 'limited time', emoji: '⏰', title: 'Build a weekly rhythm around work', why: 'Time was tight. A small, protected weekly slot beats big bursts.', byMarch: 'The same 2-3 slots every week, kept for 12 weeks.' },
+  customers: { basedOn: 'getting noticed', emoji: '📣', title: 'Find one reliable way to reach customers', why: 'Getting attention was hard. One channel done well is enough for Q1.', byMarch: 'One channel that brings you new people every week.' },
+  energy: { basedOn: 'low energy', emoji: '🧘', title: 'Make progress without burning out', why: 'Energy was a struggle. Q1 can be about pace as much as progress.', byMarch: 'Steady weekly progress with rest built in.' },
+  focus: { basedOn: 'unclear focus', emoji: '🧭', title: 'Run 3 small experiments to find your focus', why: 'You weren’t sure what to focus on. Let small tests decide for you.', byMarch: '3 small experiments run and one direction chosen.' },
+  alone: { basedOn: 'doing it alone', emoji: '👯', title: 'Find one person to build with', why: 'Doing it alone was hard. A collaborator or accountability partner changes everything.', byMarch: 'One person you check in with every week.' },
+  momentum: { basedOn: 'stop-start momentum', emoji: '📅', title: 'Keep momentum with small weekly wins', why: 'Momentum came and went. Small weekly targets keep you moving.', byMarch: 'A small win logged every week for 12 weeks.' },
+  money: { basedOn: 'money', emoji: '💷', title: 'Find the free version of your next step', why: 'Money was tight. Most Q1 progress can come from time and people, not spend.', byMarch: 'Your next milestone hit without new spending.' },
 };
 
-/** PROTOTYPE — rule-based suggestions. Live version: generated by AI from their answers. */
-export function suggestFocusAreas(a: PlanAnswers): FocusSuggestion[] {
-  const base = FOCUS_LIBRARY[a.stage] || FOCUS_LIBRARY.idea;
-  const fromStruggle = a.struggles.map((s) => STRUGGLE_FOCUS[s]).filter(Boolean);
-  const merged = [...fromStruggle.slice(0, 1), ...base];
-  const unique = merged.filter((f, i) => merged.findIndex((x) => x.id === f.id) === i);
-  return unique.slice(0, 3);
+const HOLD_BACK: Record<string, (a: PlanAnswers) => string> = {
+  priorities: () => 'Spreading yourself too thin. Too many priorities held you back this year, so saying no will matter as much as saying yes.',
+  time: (a) =>
+    `Time. Building alongside work means your plan has to fit ${a.hours ? labelOf(HOURS_OPTIONS, a.hours).toLowerCase() : 'the hours you really have'} a week, not the week you wish you had.`,
+  momentum: () => 'Stop-start momentum. Small weekly habits will carry you further than big bursts.',
+  focus: () => 'Uncertainty about direction. That’s normal at your stage — small experiments will settle it faster than more thinking.',
+  customers: () => 'Reaching people. Your work can be ready before your audience is, and that needs its own plan.',
+  money: () => 'Money. Plans that rely on spending will stall, so look for the self-funded version first.',
+  alone: () => 'Doing it alone. Without someone to check in with, it’s easy to drift.',
+  energy: () => 'Energy. If you keep running on empty, progress will stall, so build rest into the plan.',
+};
+
+const strengthKeys = (a: PlanAnswers) => {
+  const keys = [...a.wins, ...a.fuel.filter((f) => !a.wins.includes(f))];
+  return keys.filter((k) => WIN_STRENGTH[k] || FUEL_STRENGTH[k]);
+};
+
+export function buildAnalysis(a: PlanAnswers): Analysis {
+  const wins = a.wins.map((w) => WIN_PHRASE[w]).filter(Boolean);
+  const struggles = a.struggles.map((s) => STRUGGLE_PHRASE[s]).filter(Boolean);
+  const join = (arr: string[]) => (arr.length > 1 ? `${arr.slice(0, -1).join(', ')} and ${arr[arr.length - 1]}` : arr[0] || '');
+
+  // 1 · What we noticed — connects answers across sections
+  const sentences: string[] = [];
+  if (wins.length) {
+    sentences.push(
+      `Your progress in 2026 came from ${join(wins)}${a.winsStory.trim() ? ` ("${shorten(a.winsStory, 10)}")` : ''}.`
+    );
+  }
+  if (struggles.length || a.surprise) {
+    const parts = [struggles.length ? join(struggles) : '', a.surprise ? SURPRISE_CLAUSE[a.surprise] : ''].filter(Boolean);
+    sentences.push(`What held you back was ${parts.join(', and ')}.`);
+  }
+  const spread = a.struggles.includes('priorities') || a.struggles.includes('time') || a.struggles.includes('momentum');
+  if (spread && wins.length) {
+    sentences.push(
+      `The pattern we see: you move fastest when your energy goes into one thing — ${wins[0]} — and stall when it’s spread across everything else.`
+    );
+  } else if (a.surprise === 'better-than-expected') {
+    sentences.push('The thing that surprised you might be your biggest clue. That’s often where the real opportunity is hiding.');
+  } else if (a.surprise === 'customers-wanted') {
+    sentences.push('That gap between what you planned and what customers wanted is valuable — it’s a head start on what to build next.');
+  } else if (a.struggles.includes('customers')) {
+    sentences.push('You’ve built something real. The next unlock is a reliable way for the right people to find it.');
+  } else {
+    sentences.push('Q1 is a chance to do more of what worked, and protect yourself from what didn’t.');
+  }
+
+  // 2 · Strengths — each tied to evidence from their answers
+  const keys = strengthKeys(a);
+  const strengths = keys.slice(0, 3).map((k) => {
+    const base = WIN_STRENGTH[k] || FUEL_STRENGTH[k];
+    return { title: base.title, evidence: base.evidence };
+  });
+
+  // 3 · Opportunities — each grows out of a strength, then stage defaults
+  const stageKey = early(a.stage) ? 'early' : 'later';
+  const opportunities: FocusSuggestion[] = [];
+  keys.forEach((k) => {
+    const o = STRENGTH_OPP[k];
+    if (o && opportunities.length < 3 && !opportunities.some((x) => x.title === o[stageKey].title)) {
+      opportunities.push({ id: `opp-${k}`, basedOn: o.basedOn, ...o[stageKey] });
+    }
+  });
+  (STAGE_OPP[a.stage] || STAGE_OPP.idea).forEach((o, i) => {
+    if (opportunities.length < 3 && !opportunities.some((x) => x.title === o.title)) {
+      opportunities.push({ id: `stage-${i}`, basedOn: 'your stage', ...o });
+    }
+  });
+
+  // 4 · What could hold you back — from struggles and capacity
+  const holdBack = a.struggles.map((s) => HOLD_BACK[s]?.(a)).filter(Boolean) as string[];
+  if ((a.energy === '1' || a.energy === '2') && !a.struggles.includes('energy')) holdBack.push(HOLD_BACK.energy(a));
+  if (holdBack.length === 0 && a.surprise === 'took-longer') {
+    holdBack.push('Optimistic timelines. Things took longer than planned in 2026, so give every Q1 deadline a buffer.');
+  }
+
+  return {
+    noticed: sentences.join(' '),
+    edge: EDGE[a.wins[0]] || (keys[0] ? (FUEL_STRENGTH[keys[0]]?.title || '').toLowerCase() : '') || 'what you already have',
+    strengths,
+    opportunities,
+    holdBack: holdBack.slice(0, 2),
+    isFallback: true,
+  };
+}
+
+/** Q1 focus pills: the analysis opportunities, plus one that tackles their biggest struggle. */
+export function suggestFocusAreas(a: PlanAnswers, analysis: Analysis | null): FocusSuggestion[] {
+  const opps = (analysis || buildAnalysis(a)).opportunities.slice(0, 3);
+  const fix = a.struggles.map((s) => STRUGGLE_OPP[s]).find(Boolean);
+  if (fix && !opps.some((o) => o.title === fix.title)) opps.push({ id: 'fix', ...fix });
+  return opps;
+}
+
+/** Few-word paraphrase for context chips (live version: AI summary). */
+export function shortFocus(text: string): string {
+  const cleaned = text
+    .trim()
+    .replace(/^(by (the )?(end of )?march[, ]*)?(i will have|i'll have|i will|to)\s+/i, '')
+    .replace(/\s+by (the )?end of march.*$/i, '')
+    .replace(/[.!]+$/, '');
+  return shorten(cleaned.charAt(0).toUpperCase() + cleaned.slice(1), 7);
 }
 
 /** PROTOTYPE — assumptions the chosen focus depends on. */
