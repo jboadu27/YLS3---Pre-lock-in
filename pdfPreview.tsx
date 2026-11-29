@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
-import { PlanAnswers, Analysis, Roadmap } from './types';
+import { PlanAnswers, Analysis, Roadmap, YearPlan } from './types';
 import { STAGE_OPTIONS } from './constants';
 import logo from './yenko-logo.png';
 
 // ==========================================
-// TWO-PAGE PDF: "Your 2026, read back" + "Your Q1 plan"
+// TWO-PAGE PDF: "Your 2026, read back" + "Your 2027 plan"
 // The same page components are shown in the preview and captured for download,
 // so the preview is exactly what downloads. Inline styles only (no Tailwind),
 // so the capture never depends on the CDN.
@@ -83,10 +83,67 @@ const Footer: React.FC = () => (
   </div>
 );
 
+const ThreeLinesStrip: React.FC<{ lines: Analysis['threeLines'] }> = ({ lines }) => {
+  const items = [
+    { label: 'What worked', text: lines.worked },
+    { label: 'What pushed back', text: lines.pushedBack },
+    { label: 'What turned out differently', text: lines.differently },
+  ].filter((i) => i.text);
+  if (!items.length) return null;
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <p style={{ ...label, color: MUTED }}>Your 2026 in three lines</p>
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${items.length}, 1fr)`, gap: 12 }}>
+        {items.map((i) => (
+          <div key={i.label} style={{ ...box, padding: '12px 14px' }}>
+            <p style={{ ...label, fontSize: 10, marginBottom: 5 }}>{i.label}</p>
+            <p style={{ ...text, fontSize: 12.5, lineHeight: 1.5 }}>{i.text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/** "Your 2027 in pencil": Q1 in pen, the rest pencilled in. */
+const YearStrip: React.FC<{ year: YearPlan; focusChoice: string }> = ({ year, focusChoice }) => {
+  // If they picked a Q1 focus that isn't the top list item, Q1 points at their focus and the item stays in pencil.
+  const matches = !year.grow || focusChoice === `list-${year.grow.key}`;
+  const q1 = matches ? (year.grow ? [year.grow] : []) : [{ key: 'focus', label: 'Your Q1 focus, above', why: '' }];
+  const rows = [
+    { tag: 'Q1 · grow', items: q1, strong: true },
+    { tag: 'Also on your list', items: !matches && year.grow ? [year.grow] : [] },
+    { tag: 'Keep ticking over', items: year.keep },
+    { tag: 'Q2', items: year.q2 ? [year.q2] : [] },
+    { tag: 'Q3', items: year.q3 ? [year.q3] : [] },
+    { tag: 'In the background', items: year.background },
+    { tag: 'Test cheaply later', items: year.later },
+  ].filter((r) => r.items.length);
+  return (
+    <div style={{ ...box, padding: '14px 18px', marginBottom: 16 }}>
+      <p style={{ ...label, marginBottom: 2 }}>Your 2027 in pencil</p>
+      <p style={{ ...text, fontSize: 12, color: MUTED, marginBottom: 10 }}>Q1 in pen. Revisit the rest at the end of March.</p>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 20, rowGap: 8 }}>
+        {rows.map((r) => (
+          <div key={r.tag} style={{ display: 'grid', gridTemplateColumns: '118px 1fr', gap: 8, alignItems: 'baseline' }}>
+            <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase', color: r.strong ? TEAL : MUTED }}>
+              {r.tag}
+            </span>
+            <span style={{ fontSize: 13, fontWeight: r.strong ? 800 : 600, color: INK, lineHeight: 1.4 }}>
+              {r.items.map((it) => it.label).join(', ')}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 export const PdfPageOne: React.FC<{ answers: PlanAnswers; analysis: Analysis }> = ({ answers, analysis }) => (
   <div style={page} className="pdf-page">
     <Header title={`${answers.name ? `${answers.name}, here's` : "Here's"} your 2026, read back`} answers={answers} pageNo={1} />
     <div style={body}>
+      <ThreeLinesStrip lines={analysis.threeLines} />
       <div style={{ ...box, background: TINT, borderColor: '#cfe6ea', marginBottom: 18 }}>
         <p style={label}>What we noticed</p>
         <p style={{ ...text, fontSize: 15, color: INK }}>{analysis.noticed}</p>
@@ -118,7 +175,7 @@ export const PdfPageOne: React.FC<{ answers: PlanAnswers; analysis: Analysis }> 
 
       <p style={label}>Where this could take you</p>
       <div style={{ display: 'grid', gap: 10 }}>
-        {analysis.opportunities.map((o, i) => (
+        {analysis.opportunities.slice(0, 2).map((o, i) => (
           <div key={o.id} style={{ ...box, padding: '14px 18px', display: 'grid', gridTemplateColumns: '28px 1fr', gap: 12 }}>
             <div style={{ fontSize: 22, fontWeight: 800, color: TEAL, lineHeight: 1 }}>{i + 1}</div>
             <div>
@@ -137,90 +194,87 @@ export const PdfPageOne: React.FC<{ answers: PlanAnswers; analysis: Analysis }> 
   </div>
 );
 
-export const PdfPageTwo: React.FC<{ answers: PlanAnswers; roadmap: Roadmap }> = ({ answers, roadmap }) => (
-  <div style={page} className="pdf-page">
-    <Header title="Your Q1 plan: January to March 2027" answers={answers} pageNo={2} />
-    <div style={body}>
-      <div style={{ ...box, borderColor: TEAL, background: TINT, marginBottom: 16 }}>
-        <p style={label}>Your one bet for Q1 · by 31st March 2027</p>
-        <p style={{ margin: 0, fontSize: 21, fontWeight: 800, lineHeight: 1.3, color: INK }}>{roadmap.focus}</p>
-      </div>
+export const PdfPageTwo: React.FC<{ answers: PlanAnswers; roadmap: Roadmap; analysis: Analysis }> = ({ answers, roadmap, analysis }) => {
+  const year = analysis.year;
+  return (
+    <div style={page} className="pdf-page">
+      <Header title="Your 2027 plan" answers={answers} pageNo={2} />
+      <div style={body}>
+        <div style={{ ...box, borderColor: TEAL, background: TINT, marginBottom: 16 }}>
+          <p style={label}>Your Q1 focus · by 31st March 2027</p>
+          <p style={{ margin: 0, fontSize: 21, fontWeight: 800, lineHeight: 1.3, color: INK }}>{roadmap.focus}</p>
+        </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
-        <div style={box}>
-          <p style={label}>What has to be true</p>
-          <p style={text}>{roadmap.assumption}</p>
-          <p style={{ ...label, marginTop: 14 }}>Test it in January</p>
-          <p style={{ ...text, fontSize: 13 }}>{roadmap.testThisJanuary}</p>
-        </div>
-        <div style={box}>
-          <p style={label}>One number to watch</p>
-          <p style={{ ...text, fontWeight: 700, color: INK }}>{roadmap.metric.metric}</p>
-          <p style={{ ...text, fontSize: 13, marginTop: 8 }}>
-            <strong style={{ color: INK }}>Keep it honest with: </strong>
-            {roadmap.metric.counter}
-          </p>
-          <p style={{ ...text, fontSize: 12, color: MUTED, marginTop: 10 }}>{roadmap.metric.why}</p>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
-        <div style={box}>
-          <p style={label}>First step this week · {roadmap.firstStep.timeEstimate}</p>
-          <p style={text}>{roadmap.firstStep.action}</p>
-          <p style={{ ...label, marginTop: 14 }}>Your if-then plan</p>
-          <p style={{ ...text, fontSize: 13 }}>{roadmap.ifThen}</p>
-        </div>
-        <div style={box}>
-          <p style={label}>Watch-outs</p>
-          {roadmap.watchOuts.length ? (
-            roadmap.watchOuts.map((w, i) => (
-              <p key={i} style={{ ...text, fontSize: 13, marginBottom: 10 }}>
-                {w}
-              </p>
-            ))
-          ) : (
-            <p style={{ ...text, fontSize: 13 }}>Your plan fits your time and energy. Protect it.</p>
-          )}
-        </div>
-      </div>
-
-      <div style={{ ...box, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, padding: '14px 18px' }}>
-        {['January', 'February', 'March'].map((m, i) => (
-          <div key={m}>
-            <p style={{ ...label, marginBottom: 4 }}>{m}</p>
-            <p style={{ ...text, fontSize: 12 }}>
-              {i === 0
-                ? 'Run your test and take your first step.'
-                : i === 1
-                ? `Check your number. Double down or adjust.`
-                : 'Push to your finish line and review the quarter.'}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+          <div style={box}>
+            <p style={label}>What this depends on</p>
+            <p style={text}>{roadmap.assumption}</p>
+            <p style={{ ...label, marginTop: 14 }}>Check it early</p>
+            <p style={{ ...text, fontSize: 13 }}>{roadmap.testThisJanuary}</p>
+          </div>
+          <div style={box}>
+            <p style={label}>Your key number for Q1</p>
+            <p style={{ ...text, fontWeight: 700, color: INK }}>{roadmap.metric.metric}</p>
+            <p style={{ ...text, fontSize: 12, color: MUTED, marginTop: 4 }}>
+              Track this every week. If it's going up, your plan is working.
+            </p>
+            <p style={{ ...text, fontSize: 13, marginTop: 10 }}>
+              <strong style={{ color: INK }}>But also keep an eye on: </strong>
+              {roadmap.metric.counter}
             </p>
           </div>
-        ))}
-      </div>
-
-      <div style={{ ...box, marginTop: 16, padding: '14px 18px' }}>
-        <p style={{ ...label, marginBottom: 4 }}>Track your number each week</p>
-        <p style={{ ...text, fontSize: 12, color: MUTED, marginBottom: 10 }}>{roadmap.metric.metric}</p>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 8 }}>
-          {Array.from({ length: 12 }).map((_, i) => (
-            <div key={i} style={{ border: `1px solid ${LINE}`, borderRadius: 10, height: 52, padding: '5px 8px' }}>
-              <span style={{ fontSize: 10, fontWeight: 700, color: MUTED }}>Week {i + 1}</span>
-            </div>
-          ))}
         </div>
-      </div>
 
-      {roadmap.checkInDate && (
-        <p style={{ ...text, fontSize: 13, color: MUTED, marginTop: 16 }}>
-          We'll check in on <strong style={{ color: INK }}>{roadmap.checkInDate}</strong>. Fresh starts help.
-        </p>
-      )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+          <div style={box}>
+            <p style={label}>Your first step · {roadmap.firstStep.timeEstimate}</p>
+            <p style={{ ...text, fontSize: 13 }}>{roadmap.firstStep.action}</p>
+          </div>
+          <div style={box}>
+            <p style={label}>If things get in the way</p>
+            <p style={{ ...text, fontSize: 13 }}>{roadmap.ifThen}</p>
+          </div>
+        </div>
+
+        {year ? (
+          <YearStrip year={year} focusChoice={answers.focusChoice} />
+        ) : (
+          <div style={{ ...box, marginBottom: 16 }}>
+            <p style={label}>Watch-outs</p>
+            {roadmap.watchOuts.length ? (
+              roadmap.watchOuts.map((w, i) => (
+                <p key={i} style={{ ...text, fontSize: 13, marginBottom: 8 }}>
+                  {w}
+                </p>
+              ))
+            ) : (
+              <p style={{ ...text, fontSize: 13 }}>Your plan fits your time and energy. Protect it.</p>
+            )}
+          </div>
+        )}
+
+        <div style={{ ...box, padding: '14px 18px' }}>
+          <p style={{ ...label, marginBottom: 4 }}>Track your key number each week</p>
+          <p style={{ ...text, fontSize: 12, color: MUTED, marginBottom: 10 }}>{roadmap.metric.metric}</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 8 }}>
+            {Array.from({ length: 12 }).map((_, i) => (
+              <div key={i} style={{ border: `1px solid ${LINE}`, borderRadius: 10, height: 46, padding: '5px 8px' }}>
+                <span style={{ fontSize: 10, fontWeight: 700, color: MUTED }}>Week {i + 1}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {roadmap.checkInDate && (
+          <p style={{ ...text, fontSize: 13, color: MUTED, marginTop: 14 }}>
+            We'll check in on <strong style={{ color: INK }}>{roadmap.checkInDate}</strong>. Fresh starts help.
+          </p>
+        )}
+      </div>
+      <Footer />
     </div>
-    <Footer />
-  </div>
-);
+  );
+};
 
 /** Full-screen preview of both pages, with a download made from the same pages. */
 export const PdfPreview: React.FC<{
@@ -305,13 +359,13 @@ export const PdfPreview: React.FC<{
           <PdfPageOne answers={answers} analysis={analysis} />
         </Scaled>
         <Scaled>
-          <PdfPageTwo answers={answers} roadmap={roadmap} />
+          <PdfPageTwo answers={answers} roadmap={roadmap} analysis={analysis} />
         </Scaled>
       </div>
       {/* Full-size copy used for the download capture (off-screen). */}
       <div ref={captureRef} aria-hidden="true" style={{ position: 'fixed', left: -10000, top: 0, pointerEvents: 'none' }}>
         <PdfPageOne answers={answers} analysis={analysis} />
-        <PdfPageTwo answers={answers} roadmap={roadmap} />
+        <PdfPageTwo answers={answers} roadmap={roadmap} analysis={analysis} />
       </div>
     </div>
   );

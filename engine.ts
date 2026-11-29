@@ -7,6 +7,9 @@ import {
   AssumptionSuggestion,
   Roadmap,
   ParsedPdf,
+  YearPlan,
+  YearItem,
+  Realness,
 } from './types';
 import {
   STAGE_OPTIONS,
@@ -16,6 +19,8 @@ import {
   FUEL_OPTIONS,
   HOURS_OPTIONS,
   METRIC_MENU,
+  LIST_OPTIONS,
+  OWN_ITEM,
 } from './constants';
 
 // ==========================================
@@ -88,18 +93,12 @@ export function fuelSubtitle(a: PlanAnswers): string {
 /** PROTOTYPE — section 1 reflection (template-built; the live version can be AI-polished). */
 export function reflectAboutYou(a: PlanAnswers): Reflection {
   const stage = labelOf(STAGE_OPTIONS, a.stage).toLowerCase();
-  const clarityLine =
-    a.clarity === 'clear'
-      ? "You've got a plan — we'll help you pressure-test it."
-      : a.clarity === 'rough'
-      ? "You've got a rough direction — we'll help you sharpen it into one clear bet."
-      : "You're still figuring out 2027 — so we'll explore options together rather than assume a plan.";
   return {
     headline: `${a.name || 'You'}, here's what we're hearing so far`,
     points: [
       `You're building: "${shorten(a.building, 16)}"`,
       `You're at the "${stage}" stage, in ${a.industry || 'your industry'}.`,
-      clarityLine,
+      "Before planning anything, let's look back honestly at your 2026.",
     ],
   };
 }
@@ -292,6 +291,76 @@ const HOLD_BACK: Record<string, (a: PlanAnswers) => string> = {
   energy: () => 'Energy. If you keep running on empty, progress will stall, so build rest into the plan.',
 };
 
+// ---------- THE 2027 LIST: clarity and order ----------
+
+const REAL_SCORE: Record<Realness, number> = { started: 3, wanted: 2, new: 1 };
+
+interface ListEntry {
+  key: string;
+  label: string;
+  real: Realness;
+  weight: number;
+  steady: boolean;
+  focusTitle: string;
+  byMarch: string;
+  orderWhy: string;
+  firstStep: string;
+}
+
+/** Their 2027 list as entries, most committed and most load-bearing first. */
+export function listEntries(a: PlanAnswers): ListEntry[] {
+  const entries: ListEntry[] = [];
+  Object.entries(a.list || {}).forEach(([key, real]) => {
+    const opt = LIST_OPTIONS.find((o) => o.value === key);
+    if (opt) {
+      entries.push({ key, label: opt.label, real, weight: opt.weight, steady: !!opt.steady, focusTitle: opt.focusTitle, byMarch: opt.byMarch, orderWhy: opt.orderWhy, firstStep: opt.firstStep });
+    } else if (key === 'own1' || key === 'own2') {
+      const name = (key === 'own1' ? a.listOwnName1 : a.listOwnName2).trim();
+      if (!name) return;
+      entries.push({
+        key, label: name, real, weight: OWN_ITEM.weight, steady: false,
+        focusTitle: `Make real progress on ${lowerFirst(name)}`,
+        byMarch: `A clear, finished first step on ${lowerFirst(name)}.`,
+        orderWhy: OWN_ITEM.orderWhy, firstStep: OWN_ITEM.firstStep,
+      });
+    }
+  });
+  const stageBoost = (e: ListEntry) => (e.key === 'revenue' && (a.stage === 'built' || a.stage === 'selling') ? 2 : 0) + (e.key === 'product' && (a.stage === 'idea' || a.stage === 'testing') ? 1 : 0);
+  return entries.sort((x, y) => REAL_SCORE[y.real] * 10 + y.weight + stageBoost(y) - (REAL_SCORE[x.real] * 10 + x.weight + stageBoost(x)));
+}
+
+/** Clarity is read from the list instead of asked. */
+export function deriveClarity(a: PlanAnswers): string {
+  const entries = listEntries(a);
+  if (a.listNotSure || entries.length === 0) return 'not-yet';
+  const committed = entries.filter((e) => e.real !== 'new').length;
+  return committed >= 2 ? 'clear' : 'rough';
+}
+
+/** "Your 2027 in pencil": grow one thing in Q1, keep the steady ones ticking over, order the rest. */
+export function buildYearPlan(a: PlanAnswers): YearPlan | null {
+  const entries = listEntries(a);
+  if (entries.length === 0) return null;
+  const item = (e: ListEntry, why?: string): YearItem => ({ key: e.key, label: e.label, why: why || e.orderWhy });
+  const plan: YearPlan = { grow: null, keep: [], q2: null, q3: null, background: [], later: [] };
+  const committed = entries.filter((e) => e.real !== 'new');
+  const growEntry = (committed.find((e) => e.key !== 'team') || entries[0]);
+  plan.grow = item(growEntry, `Grow this first. ${growEntry.orderWhy}`);
+  const rest = entries.filter((e) => e !== growEntry);
+  const lowHours = a.hours === 'under-5';
+  rest.forEach((e) => {
+    if (e.key === 'team') plan.background.push(item(e));
+    else if (e.real === 'new') plan.later.push(item(e, 'A new idea: test it cheaply before it takes a whole quarter.'));
+    else if (e.steady && e.real === 'started' && plan.keep.length < (lowHours ? 1 : 2)) plan.keep.push(item(e, 'Keep it ticking over at a lower effort while Q1 goes to your main focus.'));
+    else if (!plan.q2) plan.q2 = item(e);
+    else if (!plan.q3) plan.q3 = item(e);
+    else plan.later.push(item(e));
+  });
+  return plan;
+}
+
+const shortLine = (text: string, words = 14) => (text.trim() ? shorten(text, words) : '');
+
 const strengthKeys = (a: PlanAnswers) => {
   const keys = [...a.wins, ...a.fuel.filter((f) => !a.wins.includes(f))];
   return keys.filter((k) => WIN_STRENGTH[k] || FUEL_STRENGTH[k]);
@@ -327,6 +396,13 @@ export function buildAnalysis(a: PlanAnswers): Analysis {
   } else {
     sentences.push('Q1 is a chance to do more of what worked, and protect yourself from what didn’t.');
   }
+  const entries = listEntries(a);
+  const started = entries.filter((e) => e.real === 'started');
+  if (started.length >= 3) {
+    sentences.push(`You've already started ${started.length} things on your 2027 list. You don't need more goals; you need an order.`);
+  } else if (entries.length === 0 || a.listNotSure) {
+    sentences.push("2027 isn't clear yet, and that's fine. Q1 can be about finding out what's worth going all-in on.");
+  }
 
   // 2 · Strengths — each tied to evidence from their answers
   const keys = strengthKeys(a);
@@ -353,11 +429,20 @@ export function buildAnalysis(a: PlanAnswers): Analysis {
   // 4 · What could hold you back — from struggles and capacity
   const holdBack = a.struggles.map((s) => HOLD_BACK[s]?.(a)).filter(Boolean) as string[];
   if ((a.energy === '1' || a.energy === '2') && !a.struggles.includes('energy')) holdBack.push(HOLD_BACK.energy(a));
+  if (started.length >= 4) {
+    holdBack.unshift(`Spreading yourself across ${started.length} things at once. Pick one to grow and let the rest tick over.`);
+  }
   if (holdBack.length === 0 && a.surprise === 'took-longer') {
     holdBack.push('Optimistic timelines. Things took longer than planned in 2026, so give every Q1 deadline a buffer.');
   }
 
+  const worked = shortLine(a.winsStory) || (a.wins.length ? `You ${a.wins.map((w) => WIN_PHRASE[w]).filter(Boolean).join(' and ')}.` : '');
+  const pushedBack = shortLine(a.strugglesStory) || (struggles.length ? `${join(struggles).replace(/^./, (c) => c.toUpperCase())}.` : '');
+  const differently = shortLine(a.surpriseStory) || (a.surprise ? `${SURPRISE_CLAUSE[a.surprise].replace(/^./, (c) => c.toUpperCase())}.` : '');
+
   return {
+    threeLines: { worked, pushedBack, differently },
+    year: buildYearPlan(a),
     noticed: sentences.join(' '),
     edge: EDGE[a.wins[0]] || (keys[0] ? (FUEL_STRENGTH[keys[0]]?.title || '').toLowerCase() : '') || 'what you already have',
     strengths,
@@ -369,6 +454,34 @@ export function buildAnalysis(a: PlanAnswers): Analysis {
 
 /** Q1 focus pills: the analysis opportunities, plus one that tackles their biggest struggle. */
 export function suggestFocusAreas(a: PlanAnswers, analysis: Analysis | null): FocusSuggestion[] {
+  const pills: FocusSuggestion[] = [];
+  // PDF users: their own written focus is the first option
+  if (a.route === 'pdf' && a.focusRefined.trim()) {
+    pills.push({ id: 'template', emoji: '📄', title: 'Your focus (from your template)', why: `"${shorten(a.focusRefined, 20)}"`, byMarch: 'Keep your own wording, or switch after seeing why the others fit.', basedOn: 'your template' });
+  }
+  // Clear or rough: pills come from their own 2027 list, most committed first
+  const entries = listEntries(a).filter((e) => e.key !== 'team' || e.real !== 'new');
+  if (entries.length && !a.listNotSure) {
+    const realWord: Record<Realness, string> = { started: "You've already started this", wanted: "You've wanted this for a while", new: 'This is a new idea' };
+    const strength = (analysis || buildAnalysis(a)).strengths[0]?.title.toLowerCase();
+    entries.slice(0, 3).forEach((e) => {
+      pills.push({
+        id: `list-${e.key}`, emoji: LIST_OPTIONS.find((o) => o.value === e.key)?.emoji || OWN_ITEM.emoji,
+        title: e.focusTitle,
+        why: `${realWord[e.real]}${strength ? `, and "${strength}" gives you a head start` : ''}. ${e.orderWhy}`,
+        byMarch: e.byMarch, basedOn: `your 2027 list (${e.real === 'started' ? 'already started' : e.real === 'wanted' ? 'wanted for a while' : 'new idea'})`,
+      });
+    });
+    return pills.slice(0, 4);
+  }
+  // Not sure yet: experiments built from strengths and what worked
+  const opps = (analysis || buildAnalysis(a)).opportunities.slice(0, 3);
+  pills.push(...opps);
+  return pills.slice(0, 4);
+}
+
+/** (Previous strengths-only version, kept for the not-sure route.) */
+export function suggestFromStrengths(a: PlanAnswers, analysis: Analysis | null): FocusSuggestion[] {
   const opps = (analysis || buildAnalysis(a)).opportunities.slice(0, 3);
   const fix = a.struggles.map((s) => STRUGGLE_OPP[s]).find(Boolean);
   if (fix && !opps.some((o) => o.title === fix.title)) opps.push({ id: 'fix', ...fix });
@@ -462,6 +575,28 @@ const IF_THEN: Record<string, string> = {
   focus: 'If I’m unsure what to do next, then I’ll go back to my one Q1 metric and pick the task that moves it.',
 };
 
+/** A quick way to check their own assumption early (live version: written by the AI from their words). */
+export function checkItEarly(assumption: string, fallback: string): string {
+  const t = assumption.toLowerCase();
+  if (/come back|return|retain|keep using|repeat/.test(t)) return 'Get 10 people using it in January and note who comes back a second time without a reminder.';
+  if (/pay|price|buy|spend|afford/.test(t)) return 'Share your price with 5 people who fit your audience and see who commits, not just who says yes.';
+  if (/reach|find|attention|notice|audience|followers/.test(t)) return 'Pick one channel and try to get 10 of the right people to respond within two weeks.';
+  if (/time|hours|capacity|energy|evenings|weekend/.test(t)) return 'Block your planned hours for the first two weeks of January and see if they actually hold.';
+  if (/partner|stockist|brand|retailer|collab/.test(t)) return 'Approach 5 potential partners with your proof and note what each one asks for.';
+  if (/want|need|problem|care|interest/.test(t)) return 'Ask 5 people to commit to something small (a sign-up, a pre-order, a call), not just say yes.';
+  return fallback || 'Talk to 5 people this depends on and ask them directly whether it holds.';
+}
+
+/** First step for the week, matched to the focus they picked. */
+export function firstStepFor(a: PlanAnswers): string {
+  const key = a.focusChoice.startsWith('list-') ? a.focusChoice.slice(5) : '';
+  const entry = key ? listEntries(a).find((e) => e.key === key) : undefined;
+  if (entry) return entry.firstStep;
+  return a.stage === 'idea' || a.stage === 'testing'
+    ? 'List 10 people who have the problem and message 3 of them before Sunday.'
+    : 'Message 5 customers or users and ask one question: what nearly stopped you?';
+}
+
 export function buildRoadmap(a: PlanAnswers, focusTitle: string, assumptionTest: string): Roadmap {
   const reflection = reflectOnYear(a);
   const metric = METRIC_MENU[a.stage] || METRIC_MENU.idea;
@@ -478,14 +613,11 @@ export function buildRoadmap(a: PlanAnswers, focusTitle: string, assumptionTest:
     ],
     focus,
     assumption: a.assumptionText.trim() || 'The people I’m building for want this enough to act',
-    testThisJanuary: assumptionTest,
+    testThisJanuary: checkItEarly(a.assumptionText, assumptionTest),
     metric,
     watchOuts: pitfallChecks(a),
     firstStep: {
-      action:
-        a.stage === 'idea' || a.stage === 'testing'
-          ? 'List 10 people who have the problem and message 3 of them before Sunday.'
-          : 'Message 5 customers or users and ask one question: what nearly stopped you?',
+      action: firstStepFor(a),
       timeEstimate: '~30 mins',
     },
     ifThen: IF_THEN[topStruggle] || IF_THEN.momentum,
@@ -502,7 +634,9 @@ export const PDF_FIELD_MAP: Record<string, keyof PlanAnswers> = {
   building: 'building',
   stage: 'stage',
   industry: 'industry',
-  clarity: 'clarity',
+  surprise: 'surprise',
+  listOwnName1: 'listOwnName1',
+  listOwnName2: 'listOwnName2',
   winsStory: 'winsStory',
   strugglesStory: 'strugglesStory',
   surpriseStory: 'surpriseStory',
@@ -538,8 +672,19 @@ export async function parsePdf(file: File): Promise<ParsedPdf> {
     const answers: Partial<PlanAnswers> = {};
     const checked: Record<string, string[]> = {};
 
+    const list: Record<string, Realness> = {};
     for (const field of fields) {
       const name = field.getName();
+      // 2027 list rows are radio groups named "list.<item>" with started / wanted / new
+      if (name.startsWith('list.') && field instanceof PDFRadioGroup) {
+        const v = field.getSelected();
+        if (v === 'started' || v === 'wanted' || v === 'new') list[name.slice(5)] = v;
+        continue;
+      }
+      if (name === 'listNotSure' && field instanceof PDFCheckBox) {
+        if (field.isChecked()) answers.listNotSure = true;
+        continue;
+      }
       // Checkbox groups are named like "wins.shipped" or "struggles.time"
       if (field instanceof PDFCheckBox) {
         const [group, value] = name.split('.');
@@ -557,6 +702,8 @@ export async function parsePdf(file: File): Promise<ParsedPdf> {
     if (checked.wins) answers.wins = checked.wins;
     if (checked.struggles) answers.struggles = checked.struggles;
     if (checked.fuel) answers.fuel = checked.fuel;
+    if (checked.outside) answers.outside = checked.outside;
+    if (Object.keys(list).length) answers.list = list;
 
     const found = Object.keys(answers) as (keyof PlanAnswers)[];
     if (found.length === 0) return sampleParsedPdf();
@@ -578,7 +725,6 @@ export function sampleParsedPdf(): ParsedPdf {
     building: 'A skincare brand for people with eczema-prone skin, starting with a gentle body balm',
     stage: 'built',
     industry: 'Health and Wellness',
-    clarity: 'rough',
     wins: ['shipped', 'audience'],
     winsStory: 'Launched the first batch in June and it sold out in 3 weeks, mostly through TikTok',
     struggles: ['time', 'priorities'],
@@ -587,6 +733,9 @@ export function sampleParsedPdf(): ParsedPdf {
     surpriseStory: '',
     energy: '3',
     hours: '5-10',
+    list: { product: 'started', content: 'started', partnerships: 'wanted', website: 'new' },
+    listOwnName1: '',
+    outside: ['family'],
     focusRefined: 'Get into 3 independent stockists in London by end of March',
     assumptionText: '',
   };
@@ -607,14 +756,13 @@ export const FIELD_LABELS: Partial<Record<keyof PlanAnswers, string>> = {
   building: "What you're building",
   stage: 'Stage',
   industry: 'Industry',
-  clarity: 'How clear 2027 feels',
   winsStory: 'What worked in 2026',
   strugglesStory: 'Where you struggled',
   surpriseStory: 'What turned out differently',
   energy: 'Energy (1-5)',
   hours: 'Hours a week for Q1',
   focusRefined: 'Your Q1 focus',
-  assumptionText: 'What has to be true for it to work',
+  assumptionText: 'What your focus depends on',
 };
 
 export const displayValue = (key: keyof PlanAnswers, value: unknown): string => {

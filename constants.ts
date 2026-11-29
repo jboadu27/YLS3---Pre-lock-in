@@ -180,6 +180,105 @@ export const HOURS_OPTIONS: Option[] = [
   { value: '20-plus', label: '20+ hours', emoji: '🕖' },
 ];
 
+// ---------- 4 · LOOK AHEAD: THE 2027 LIST ----------
+// Replaces the clarity question. Each item they add gets "How real is this?".
+// weight = how much other goals lean on it (used to put the list in order).
+// steady = can keep ticking over at low effort while something else grows.
+
+export interface ListOption {
+  value: string;
+  label: string;
+  emoji: string;
+  weight: number;
+  steady?: boolean;
+  /** Q1 focus pill wording when this item is chosen to grow. */
+  focusTitle: string;
+  byMarch: string;
+  /** Why it sits where it does in the year. */
+  orderWhy: string;
+  firstStep: string;
+}
+
+export const LIST_OPTIONS: ListOption[] = [
+  {
+    value: 'product', label: 'Product or app', emoji: '🛠️', weight: 6,
+    focusTitle: 'Get your product into real hands and improve it from feedback',
+    byMarch: 'Real people using it, and 3 improvements shipped from what they told you.',
+    orderWhy: 'Most of your other goals lean on it: feedback sharpens your message, and a product people use is your proof.',
+    firstStep: 'Message 10 people who fit your audience and book 3 of them in to try it this week.',
+  },
+  {
+    value: 'revenue', label: 'Revenue or sales', emoji: '💷', weight: 6,
+    focusTitle: 'Grow revenue from the customers who already get it',
+    byMarch: 'A clear offer and a steady number of paying customers each month.',
+    orderWhy: 'Money buys time for everything else, and paying customers are the strongest proof there is.',
+    firstStep: 'Message 5 past or current customers and ask what would make them buy again.',
+  },
+  {
+    value: 'events', label: 'Events', emoji: '🎤', weight: 5, steady: true,
+    focusTitle: 'Run events that double as your feedback engine',
+    byMarch: 'One or two events that brought in feedback, content and new people.',
+    orderWhy: 'Events feed several goals at once: feedback, content and proof for partners.',
+    firstStep: 'Pick a date and a venue for your next event and tell 5 people about it.',
+  },
+  {
+    value: 'community', label: 'Community', emoji: '🤝', weight: 5, steady: true,
+    focusTitle: 'Grow an engaged community around what you do',
+    byMarch: 'A group of people who show up and talk to each other without you pushing.',
+    orderWhy: 'A community gives you feedback, word of mouth and a ready audience for everything else.',
+    firstStep: 'Message 10 people who already follow your work and invite them into one shared space.',
+  },
+  {
+    value: 'partnerships', label: 'Partnerships', emoji: '🔗', weight: 3,
+    focusTitle: 'Land your first brand or community partnerships',
+    byMarch: '2-3 partners who reach the people you want to reach.',
+    orderWhy: 'Partners say yes to proof, so this goes better once you have results to show.',
+    firstStep: 'List 10 brands or communities that reach your audience and message the 3 warmest.',
+  },
+  {
+    value: 'content', label: 'Content', emoji: '📱', weight: 3, steady: true,
+    focusTitle: 'Build a content rhythm you can keep up',
+    byMarch: 'A posting rhythm you have kept for 12 weeks.',
+    orderWhy: 'Document what you are building and it becomes your content, so it can run alongside everything else.',
+    firstStep: 'Block two 30-minute slots a week and post what you are working on.',
+  },
+  {
+    value: 'website', label: 'Website', emoji: '🌐', weight: 2,
+    focusTitle: 'Rebuild your website around a sharper message',
+    byMarch: 'A simple site that says clearly who it is for and what to do next.',
+    orderWhy: 'It goes better once feedback has sharpened what you say. Rebuild it now and you may rebuild it twice.',
+    firstStep: 'Write the one sentence your homepage should say, and test it on 5 people.',
+  },
+  {
+    value: 'team', label: 'Team or co-founder', emoji: '👯', weight: 2,
+    focusTitle: 'Find the right person to build with',
+    byMarch: 'Real conversations with 5 potential co-founders or collaborators.',
+    orderWhy: 'Traction makes you easier to join, so keep conversations going all year rather than forcing it.',
+    firstStep: 'Write down what you need in a co-founder and share it with 3 people who could introduce you.',
+  },
+];
+
+export const OWN_ITEM = {
+  emoji: '✏️', weight: 3,
+  orderWhy: 'You named this yourself, so it matters to you.',
+  firstStep: 'Write down the smallest version of this you could finish in a week, and do it.',
+};
+
+export const REAL_OPTIONS: { value: 'started' | 'wanted' | 'new'; label: string; short: string }[] = [
+  { value: 'started', label: 'Already started', short: 'Started' },
+  { value: 'wanted', label: 'Wanted it for a while', short: 'Wanted a while' },
+  { value: 'new', label: 'New idea', short: 'New idea' },
+];
+
+export const OUTSIDE_OPTIONS: Option[] = [
+  { value: 'health', label: 'Health', emoji: '🧘' },
+  { value: 'faith', label: 'Faith', emoji: '🙏' },
+  { value: 'family', label: 'Family', emoji: '🏡' },
+  { value: 'job', label: 'Job or career', emoji: '💼' },
+  { value: 'study', label: 'Study', emoji: '📚' },
+  { value: 'home', label: 'Moving home', emoji: '📦' },
+];
+
 // ---------- STAGE → METRIC MENU (option B) ----------
 // DRAFT wording — finalise once stage labels are confirmed.
 export const METRIC_MENU: Record<string, MetricPair> = {
@@ -240,16 +339,22 @@ Rules:
 - If answers are thin, say less rather than guess.
 - Supportive and honest, never harsh. No diagnosing or psychoanalysing. Plain, jargon-free UK English.
 - Opportunities must each grow out of a named strength and fit their stage, hours and energy.
+- Put their 2027 list in order: one item to grow in Q1 (most committed and most load-bearing), steady items to keep
+  ticking over, then Q2 and Q3, a co-founder search in the background, new ideas tested cheaply later. Explain each
+  position by what it unlocks or depends on (e.g. a website rebuild goes better after feedback sharpens the message).
+- If they're not sure yet, frame Q1 as experiments to find what's worth going all-in on.
 
 Founder answers (JSON):
 {ANSWERS_JSON}
 
 Return ONLY valid JSON:
 {
+  "threeLines": {"worked": "...", "pushedBack": "...", "differently": "..."},   // each a short paraphrase of their own answer
   "noticed": "2-3 sentences on the pattern across their year",
   "edge": "a 2-5 word summary of their edge",
   "strengths": [{"title": "...", "evidence": "one sentence tied to their answers"}],   // 2-3
   "opportunities": [{"id": "...", "emoji": "...", "title": "...", "why": "why this fits them", "byMarch": "what it could look like by 31 March", "basedOn": "the strength it builds on"}],   // 3
-  "holdBack": ["one or two honest, kind sentences on what could hold them back"]
+  "holdBack": ["one or two honest, kind sentences on what could hold them back"],
+  "year": {"grow": {"key","label","why"}, "keep": [...], "q2": {...}, "q3": {...}, "background": [...], "later": [...]}
 }
 `;

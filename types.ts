@@ -25,15 +25,19 @@ export enum Screen {
   // 3 · Your fuel
   Fuel = 13,
   Capacity = 14,
-  Analysis = 15, // "Reading between the lines" — AI call 1
-  // 4 · Look ahead to Q1
-  Focus = 16,
-  Assumption = 17,
+  // 4 · Look ahead
+  List = 15, // "What's on your 2027 list?" (replaces the clarity question)
+  Analysis = 16, // "Reading between the lines" — AI call 1
+  Focus = 17,
+  Assumption = 18,
   // Wrap-up
-  Review = 18,
-  Roadmap = 19, // AI call 2
-  Email = 20,
+  Review = 19,
+  Roadmap = 20, // AI call 2
+  Email = 21, // "Get your roadmap": required email + consent, then download
 }
+
+/** How real a 2027 list item is. */
+export type Realness = 'started' | 'wanted' | 'new';
 
 export type RouteChoice = 'app' | 'pdf';
 
@@ -54,6 +58,7 @@ export interface PlanAnswers {
   building: string; // typed #1
   stage: string;
   industry: string;
+  /** Derived from the 2027 list (clear / rough / not-yet) — no longer asked. */
   clarity: string;
 
   // 2 · Look back on 2026
@@ -70,7 +75,15 @@ export interface PlanAnswers {
   energy: string;
   hours: string;
 
-  // 4 · Look ahead to Q1
+  // 4 · Look ahead
+  /** 2027 list: item key → how real it is. Keys from LIST_OPTIONS plus own1 / own2. */
+  list: Record<string, Realness>;
+  listOwnName1: string;
+  listOwnName2: string;
+  listNotSure: boolean;
+  /** Optional: what matters outside the business (shapes capacity, not goals). */
+  outside: string[];
+
   focusChoice: string; // id of a suggested focus, or 'own'
   focusRefined: string; // typed #5
   assumptionChoice: string; // id of a suggested assumption, or 'own'
@@ -79,6 +92,7 @@ export interface PlanAnswers {
   // Wrap-up
   checkIn: boolean;
   email: string;
+  consent: boolean;
 }
 
 export const EMPTY_ANSWERS: PlanAnswers = {
@@ -98,12 +112,18 @@ export const EMPTY_ANSWERS: PlanAnswers = {
   fuel: [],
   energy: '',
   hours: '',
+  list: {},
+  listOwnName1: '',
+  listOwnName2: '',
+  listNotSure: false,
+  outside: [],
   focusChoice: '',
   focusRefined: '',
   assumptionChoice: '',
   assumptionText: '',
   checkIn: true,
   email: '',
+  consent: false,
 };
 
 /** A suggested Q1 focus area / opportunity (suggest → choose → refine). */
@@ -125,7 +145,26 @@ export interface Strength {
 }
 
 /** "Reading between the lines" — the personalised analysis (AI call 1 returns this as JSON). */
+/** One line of the 2027 plan, in order. */
+export interface YearItem {
+  key: string;
+  label: string;
+  why: string;
+}
+
+/** "Your 2027 in pencil": the list put in order. */
+export interface YearPlan {
+  grow: YearItem | null;
+  keep: YearItem[];
+  q2: YearItem | null;
+  q3: YearItem | null;
+  background: YearItem[];
+  later: YearItem[];
+}
+
 export interface Analysis {
+  /** "Your 2026 in three lines" — their own answers, shortened. */
+  threeLines: { worked: string; pushedBack: string; differently: string };
   /** 2-3 sentences connecting answers across sections. */
   noticed: string;
   /** A few-word summary of their edge, used in context chips. */
@@ -133,6 +172,8 @@ export interface Analysis {
   strengths: Strength[];
   opportunities: FocusSuggestion[];
   holdBack: string[];
+  /** Their 2027 list in order (null when they had no list). */
+  year: YearPlan | null;
   isFallback: boolean;
 }
 

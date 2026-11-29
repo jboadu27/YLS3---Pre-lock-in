@@ -9,18 +9,22 @@ import {
   AssumptionSuggestion,
   Reflection,
   Analysis,
+  Realness,
+  YearPlan,
 } from './types';
 import {
   ROUTE_OPTIONS,
   STAGE_OPTIONS,
   INDUSTRY_OPTIONS,
-  CLARITY_OPTIONS,
   WIN_OPTIONS,
   STRUGGLE_OPTIONS,
   SURPRISE_OPTIONS,
   FUEL_OPTIONS,
   ENERGY_OPTIONS,
   HOURS_OPTIONS,
+  LIST_OPTIONS,
+  REAL_OPTIONS,
+  OUTSIDE_OPTIONS,
 } from './constants';
 import {
   checkCompleteness,
@@ -33,6 +37,7 @@ import {
   suggestAssumptions,
   buildRoadmap,
   buildAnalysis,
+  deriveClarity,
   shortFocus,
   parsePdf,
   sampleParsedPdf,
@@ -44,8 +49,11 @@ import {
 import { CheckIcon, ArrowRightIcon, ArrowLeftIcon } from './icons';
 import { PdfPreview } from './pdfPreview';
 
-// PROTOTYPE: no AI calls and no form submissions. Answers stay on the device.
+// PROTOTYPE: no AI calls yet — reflections, analysis and roadmap come from rules.
+// Answers + email ARE sent to Web3Forms on the last screen (see submitToWeb3Forms).
 const PROTOTYPE_MODE = true;
+const WEB3FORMS_KEY = 'a428a6d7-1487-45a4-bead-05f98eb7781f';
+const WORKBOOK_URL = `${import.meta.env.BASE_URL}YLS3_Workbook.pdf`;
 
 // ==========================================
 // STEP METADATA MAP (FOR PROGRESS BAR)
@@ -54,14 +62,14 @@ const PROTOTYPE_MODE = true;
 const STEP_META: Partial<Record<Screen, { step: number }>> = {
   [Screen.Building]: { step: 1 },
   [Screen.Industry]: { step: 2 },
-  [Screen.Clarity]: { step: 3 },
-  [Screen.Reflect1]: { step: 3 },
-  [Screen.Wins]: { step: 4 },
-  [Screen.Struggles]: { step: 5 },
-  [Screen.Surprise]: { step: 6 },
-  [Screen.Reflect2]: { step: 6 },
-  [Screen.Fuel]: { step: 7 },
-  [Screen.Capacity]: { step: 8 },
+  [Screen.Reflect1]: { step: 2 },
+  [Screen.Wins]: { step: 3 },
+  [Screen.Struggles]: { step: 4 },
+  [Screen.Surprise]: { step: 5 },
+  [Screen.Reflect2]: { step: 5 },
+  [Screen.Fuel]: { step: 6 },
+  [Screen.Capacity]: { step: 7 },
+  [Screen.List]: { step: 8 },
   [Screen.Analysis]: { step: 9 },
   [Screen.Focus]: { step: 10 },
   [Screen.Assumption]: { step: 11 },
@@ -74,7 +82,7 @@ const TOTAL_STEPS = 12;
 // PROTOTYPE: local only. Live: also write to the data store after each section.
 // ==========================================
 
-const STORAGE_KEY = 'yls3-session-v1';
+const STORAGE_KEY = 'yls3-session-v2';
 
 interface SavedSession {
   answers: PlanAnswers;
@@ -118,8 +126,8 @@ const sectionName = (screen: Screen): string => {
   if (screen <= Screen.PdfConfirm) return 'uploading your template';
   if (screen <= Screen.Reflect1) return 'About you';
   if (screen <= Screen.Reflect2) return 'Look back on 2026';
-  if (screen <= Screen.Analysis) return 'Your fuel';
-  if (screen <= Screen.Assumption) return 'Look ahead to Q1';
+  if (screen <= Screen.Capacity) return 'Your fuel';
+  if (screen <= Screen.Assumption) return 'Look ahead';
   if (screen === Screen.Review) return 'reviewing your answers';
   return 'your Q1 roadmap';
 };
@@ -504,6 +512,11 @@ const App: React.FC = () => {
   const [interstitialInsight, setInterstitialInsight] = useState<{ emoji: string; title?: string; insight: string } | null>(null);
   const [isTransitioning, setIsTransitioning] = useState(false);
 
+  // Anything still queued from a dropped connection gets another try on load.
+  useEffect(() => {
+    flushOutbox();
+  }, []);
+
   // Save as they go. Skipped on the welcome screen so a saved session isn't overwritten before they choose.
   useEffect(() => {
     if (screen === Screen.Welcome) return;
@@ -579,12 +592,14 @@ const App: React.FC = () => {
 
   const focusSuggestions = useMemo(
     () => suggestFocusAreas(answers, analysis),
-    [analysis, answers.stage, answers.struggles]
+    [analysis, answers.stage, answers.struggles, answers.list, answers.route, answers.focusRefined]
   );
 
   /** PROTOTYPE stand-in for AI call 1 ("reading between the lines"), with a short loading moment. */
-  const goToAnalysis = () => {
-    const snapshot = answers;
+  const goToAnalysis = (patch: Partial<PlanAnswers> = {}) => {
+    const snapshot = { ...answers, ...patch };
+    snapshot.clarity = deriveClarity(snapshot);
+    setAnswers(snapshot);
     setAnalysisLoading(true);
     changeScreen(Screen.Analysis);
     setTimeout(() => {
@@ -607,7 +622,7 @@ const App: React.FC = () => {
     setLoading(true);
     setScreen(Screen.Roadmap);
     const chosenAssumption = assumptionSuggestions.find((s) => s.id === answers.assumptionChoice) || assumptionSuggestions[0];
-    if (!analysis) setAnalysis(buildAnalysis(answers)); // PDF route skips the analysis screen
+    if (!analysis) setAnalysis(buildAnalysis(answers));
     await new Promise((r) => setTimeout(r, 3600));
     setRoadmap(buildRoadmap(answers, focusTitle, chosenAssumption.testIdea));
     setLoading(false);
@@ -662,10 +677,15 @@ const App: React.FC = () => {
         return parsedPdf ? (
           <PdfConfirmScreen
             parsed={parsedPdf}
-            onConfirm={(confirmed) => {
-              update({ ...confirmed, route: 'pdf', name: confirmed.name || answers.name });
-              changeScreen(Screen.Review);
-            }}
+            onConfirm={(confirmed) =>
+              goToAnalysis({
+                ...confirmed,
+                route: 'pdf',
+                name: confirmed.name || answers.name,
+                focusChoice: confirmed.focusRefined?.trim() ? 'template' : '',
+                assumptionChoice: confirmed.assumptionText?.trim() ? 'own' : '',
+              })
+            }
             onBack={() => changeScreen(Screen.PdfUpload)}
           />
         ) : null;
@@ -690,22 +710,8 @@ const App: React.FC = () => {
           <IndustryScreen
             industry={answers.industry}
             setIndustry={(industry) => update({ industry })}
-            onNext={() => changeScreen(Screen.Clarity)}
-            onBack={() => changeScreen(Screen.Building)}
-          />
-        );
-
-      case Screen.Clarity:
-        return (
-          <SingleChoiceScreen
-            badge="1 · About you"
-            title="How clear does 2027 feel right now?"
-            subtitle="There's no wrong answer — this just tells us how to help."
-            options={CLARITY_OPTIONS}
-            value={answers.clarity}
-            onSelect={(clarity) => update({ clarity })}
             onNext={() => changeScreen(Screen.Reflect1)}
-            onBack={() => changeScreen(Screen.Industry)}
+            onBack={() => changeScreen(Screen.Building)}
           />
         );
 
@@ -713,10 +719,9 @@ const App: React.FC = () => {
         return (
           <ReflectionScreen
             reflection={reflectAboutYou(answers)}
-            insight={CLARITY_OPTIONS.find((c) => c.value === answers.clarity)?.insight}
             nextLabel="Look back on 2026"
             onNext={() => changeScreen(Screen.Wins)}
-            onBack={() => changeScreen(Screen.Clarity)}
+            onBack={() => changeScreen(Screen.Industry)}
             onEdit={() => changeScreen(Screen.Building)}
           />
         );
@@ -824,8 +829,18 @@ const App: React.FC = () => {
             hours={answers.hours}
             onEnergy={(energy) => update({ energy })}
             onHours={(hours) => update({ hours })}
-            onNext={goToAnalysis}
+            onNext={() => changeScreen(Screen.List)}
             onBack={() => changeScreen(Screen.Fuel)}
+          />
+        );
+
+      case Screen.List:
+        return (
+          <ListScreen
+            answers={answers}
+            update={update}
+            onNext={() => goToAnalysis()}
+            onBack={() => changeScreen(Screen.Capacity)}
           />
         );
 
@@ -836,8 +851,8 @@ const App: React.FC = () => {
             loading={analysisLoading}
             name={answers.name}
             onNext={() => changeScreen(Screen.Focus)}
-            onBack={() => changeScreen(Screen.Capacity)}
-            onEdit={() => changeScreen(Screen.Wins)}
+            onBack={() => changeScreen(answers.route === 'pdf' ? Screen.PdfConfirm : Screen.List)}
+            onEdit={() => changeScreen(answers.route === 'pdf' ? Screen.PdfConfirm : Screen.Wins)}
           />
         );
 
@@ -873,7 +888,7 @@ const App: React.FC = () => {
             answers={answers}
             update={update}
             onBuild={generateRoadmap}
-            onBack={() => changeScreen(answers.route === 'pdf' ? Screen.PdfConfirm : Screen.Assumption)}
+            onBack={() => changeScreen(Screen.Assumption)}
           />
         );
 
@@ -884,7 +899,6 @@ const App: React.FC = () => {
             analysis={analysis}
             loading={loading}
             answers={answers}
-            onPreviewPdf={() => setShowPdf(true)}
             onContinueToEmail={() => changeScreen(Screen.Email)}
             onReview={() => changeScreen(Screen.Review)}
             onReset={handleReset}
@@ -898,7 +912,8 @@ const App: React.FC = () => {
             roadmap={roadmap}
             onPreviewPdf={() => setShowPdf(true)}
             onComplete={clearSession}
-            setEmail={(email) => update({ email })}
+            update={update}
+            analysis={analysis}
             onBack={() => changeScreen(Screen.Roadmap)}
             onReset={handleReset}
           />
@@ -1016,6 +1031,12 @@ const WelcomeScreen: React.FC<{
           </Button>
         </div>
         <p className="text-xs text-slate-400">About 8 minutes · saves as you go</p>
+        <p className="text-xs text-slate-500">
+          Prefer to plan on paper or in your own time?{' '}
+          <a href={WORKBOOK_URL} download="YLS3_Workbook.pdf" className="font-semibold text-[#10788b] hover:underline">
+            Download the workbook
+          </a>
+        </p>
       </div>
     </div>
   );
@@ -1532,6 +1553,149 @@ const CapacityScreen: React.FC<{
 // 4 · LOOK AHEAD TO Q1 (SUGGEST → CHOOSE → REFINE)
 // ==========================================
 
+// ==========================================
+// 4 · LOOK AHEAD: YOUR 2027 LIST (replaces the clarity question)
+// ==========================================
+
+const ListScreen: React.FC<{
+  answers: PlanAnswers;
+  update: (p: Partial<PlanAnswers>) => void;
+  onNext: () => void;
+  onBack: () => void;
+}> = ({ answers, update, onNext, onBack }) => {
+  const [ownCount, setOwnCount] = useState(answers.listOwnName2 ? 2 : answers.listOwnName1 ? 1 : 0);
+  const list = answers.list || {};
+  const setReal = (key: string, real: Realness | null) => {
+    const next = { ...list };
+    if (real) next[key] = real;
+    else delete next[key];
+    update({ list: next, listNotSure: false });
+  };
+  const toggleItem = (key: string) => setReal(key, list[key] ? null : 'started');
+  const count = Object.keys(list).filter((k) => !k.startsWith('own') || (k === 'own1' ? answers.listOwnName1 : answers.listOwnName2).trim()).length;
+
+  const RealPicker: React.FC<{ itemKey: string }> = ({ itemKey }) => (
+    <div className="grid grid-cols-3 gap-1.5 mt-3" role="radiogroup" aria-label="How real is this?">
+      {REAL_OPTIONS.map((r) => {
+        const on = list[itemKey] === r.value;
+        return (
+          <button
+            key={r.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={(e) => {
+              e.stopPropagation();
+              setReal(itemKey, r.value);
+            }}
+            className={`px-2 py-2 rounded-xl text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${
+              on ? 'bg-[#10788b] text-white' : 'bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            {r.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div className="w-full max-w-2xl mx-auto py-6 sm:py-8 animate-fade-in">
+      <QuestionHeader
+        badge="4 · Look ahead"
+        title="What's on your 2027 list?"
+        subtitle="Tap the things you want to make happen next year, then tell us how real each one is."
+      />
+      <div className="space-y-2.5 mb-4">
+        {LIST_OPTIONS.map((opt) => {
+          const on = Boolean(list[opt.value]);
+          return (
+            <div key={opt.value} className={`${CARD_BASE} ${on ? CARD_ON : CARD_OFF} p-4`}>
+              <button type="button" onClick={() => toggleItem(opt.value)} className="w-full flex items-center gap-3.5 text-left cursor-pointer">
+                <span className="text-2xl apple-emoji shrink-0">{opt.emoji}</span>
+                <span className="flex-grow font-bold text-slate-900 text-sm sm:text-base">{opt.label}</span>
+                <Indicator on={on} multi />
+              </button>
+              {on && <RealPicker itemKey={opt.value} />}
+            </div>
+          );
+        })}
+        {(['own1', 'own2'] as const).slice(0, ownCount).map((k) => {
+          const nameKey = k === 'own1' ? 'listOwnName1' : 'listOwnName2';
+          const name = answers[nameKey];
+          return (
+            <div key={k} className={`${CARD_BASE} ${list[k] ? CARD_ON : CARD_OFF} p-4 cursor-default hover:translate-y-0`}>
+              <div className="flex items-center gap-3.5">
+                <span className="text-2xl apple-emoji shrink-0">✏️</span>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => {
+                    update({ [nameKey]: e.target.value } as Partial<PlanAnswers>);
+                    if (e.target.value.trim() && !list[k]) setReal(k, 'started');
+                  }}
+                  placeholder="Something else on your list..."
+                  className="flex-grow min-w-0 px-3 py-2 rounded-xl text-sm bg-white border border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:border-[#10788b] focus:ring-[#10788b]/20"
+                />
+              </div>
+              {name.trim() && <RealPicker itemKey={k} />}
+            </div>
+          );
+        })}
+        {ownCount < 2 && (
+          <button
+            type="button"
+            onClick={() => setOwnCount(ownCount + 1)}
+            className="w-full p-3.5 rounded-2xl border border-dashed border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+          >
+            + Add your own
+          </button>
+        )}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => update({ listNotSure: !answers.listNotSure, list: answers.listNotSure ? list : {} })}
+        className={`w-full p-4 mb-6 flex items-center gap-3.5 ${CARD_BASE} ${answers.listNotSure ? CARD_ON : CARD_OFF}`}
+      >
+        <span className="text-2xl apple-emoji shrink-0">🧭</span>
+        <div className="flex-grow">
+          <h3 className="font-bold text-slate-900 text-sm sm:text-base">Not sure yet? Help me figure it out</h3>
+          <p className="text-xs text-slate-500 mt-0.5">We'll suggest a few small experiments instead.</p>
+        </div>
+        <Indicator on={answers.listNotSure} multi />
+      </button>
+
+      <div className="mb-6">
+        <span className="block text-sm font-bold text-slate-900 mb-1">
+          Anything outside the business that matters in 2027? <span className="font-normal text-slate-400">(Optional)</span>
+        </span>
+        <p className="text-xs text-slate-500 mb-3">This helps us keep your plan realistic. It won't become a goal.</p>
+        <div className="flex flex-wrap gap-2">
+          {OUTSIDE_OPTIONS.map((o) => {
+            const on = answers.outside.includes(o.value);
+            return (
+              <button
+                key={o.value}
+                type="button"
+                onClick={() => update({ outside: on ? answers.outside.filter((v) => v !== o.value) : [...answers.outside, o.value] })}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                  on ? 'bg-[#10788b] text-white border border-[#10788b]' : 'bg-white text-slate-700 border border-slate-200/90 hover:bg-slate-50'
+                }`}
+              >
+                <span className="apple-emoji text-sm">{o.emoji}</span>
+                <span>{o.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <NavRow onBack={onBack} onNext={onNext} disabled={count === 0 && !answers.listNotSure} nextLabel="Read between the lines" />
+    </div>
+  );
+};
+
 /** Small context chip shown above a question, instead of repeating answers in the subtitle. */
 const ContextChip: React.FC<{ emoji: string; label: string; text: string }> = ({ emoji, label, text }) => (
   <div className="flex justify-center mb-3">
@@ -1645,8 +1809,8 @@ const AssumptionScreen: React.FC<{
       <ContextChip emoji="🎯" label="Your focus" text={shortFocus(answers.focusRefined || focusTitle)} />
       <QuestionHeader
         badge="4 · Look ahead to Q1"
-        title="What has to be true for this to work?"
-        subtitle="Every plan rests on a few things going right. Which feels riskiest?"
+        title="What does your focus depend on?"
+        subtitle="Every plan rests on a few things going right. Which feels least certain?"
       />
       <div className="space-y-3 mb-6">
         {suggestions.map((s) => (
@@ -1689,6 +1853,68 @@ const AssumptionScreen: React.FC<{
 // READING BETWEEN THE LINES (analysis)
 // ==========================================
 
+/** "Your 2026 in three lines" — their own answers, shortened. */
+const ThreeLines: React.FC<{ lines: Analysis['threeLines'] }> = ({ lines }) => {
+  const items = [
+    { label: 'What worked', text: lines.worked, emoji: '✅' },
+    { label: 'What pushed back', text: lines.pushedBack, emoji: '🧱' },
+    { label: 'What turned out differently', text: lines.differently, emoji: '🔄' },
+  ].filter((i) => i.text);
+  if (!items.length) return null;
+  return (
+    <div className="mb-4">
+      <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500 block mb-2 text-center">Your 2026 in three lines</span>
+      <div className={`grid grid-cols-1 ${items.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
+        {items.map((i) => (
+          <div key={i.label} className="p-4 rounded-2xl border border-slate-200/90 bg-white">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[#10788b] block mb-1.5">
+              <span className="apple-emoji mr-1">{i.emoji}</span>
+              {i.label}
+            </span>
+            <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{i.text}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/** "Your 2027, in order" — grow one thing first, keep steady ones ticking over, pencil in the rest. */
+const YearPlanCard: React.FC<{ year: YearPlan; compact?: boolean }> = ({ year, compact }) => {
+  const rows: { tag: string; items: { label: string; why: string }[]; strong?: boolean }[] = [
+    { tag: 'Q1 · grow', items: year.grow ? [year.grow] : [], strong: true },
+    { tag: 'Keep ticking over', items: year.keep },
+    { tag: 'Q2 (pencil)', items: year.q2 ? [year.q2] : [] },
+    { tag: 'Q3 (pencil)', items: year.q3 ? [year.q3] : [] },
+    { tag: 'All year, in the background', items: year.background },
+    { tag: 'Test cheaply later', items: year.later },
+  ].filter((r) => r.items.length);
+  return (
+    <div className="p-5 sm:p-6 rounded-3xl border border-teal-200/80 bg-teal-50/30">
+      <h3 className="text-base font-bold text-[#10788b] mb-1 flex items-center gap-2">
+        <span className="apple-emoji">🗂️</span>
+        <span>Your 2027, in order</span>
+      </h3>
+      <p className="text-xs text-slate-500 mb-4">Q1 in pen, the rest in pencil.</p>
+      <div className="space-y-3">
+        {rows.map((r) => (
+          <div key={r.tag} className="grid grid-cols-[96px_1fr] sm:grid-cols-[150px_1fr] gap-3 items-start">
+            <span className={`text-[11px] font-bold uppercase tracking-wider pt-0.5 ${r.strong ? 'text-[#10788b]' : 'text-slate-400'}`}>{r.tag}</span>
+            <div className="space-y-2">
+              {r.items.map((it) => (
+                <div key={it.label}>
+                  <p className={`text-sm ${r.strong ? 'font-extrabold text-slate-900' : 'font-bold text-slate-800'}`}>{it.label}</p>
+                  {!compact && <p className="text-xs text-slate-600 leading-relaxed mt-0.5">{it.why}</p>}
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const AnalysisScreen: React.FC<{
   analysis: Analysis | null;
   loading: boolean;
@@ -1716,6 +1942,8 @@ const AnalysisScreen: React.FC<{
         </h2>
       </div>
 
+      <ThreeLines lines={analysis.threeLines} />
+
       <div className="p-6 sm:p-7 rounded-3xl border border-slate-200/90 bg-slate-50/50 mb-4">
         <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500 block mb-2">What we noticed</span>
         <p className="text-sm sm:text-base text-slate-800 leading-relaxed">{analysis.noticed}</p>
@@ -1739,6 +1967,11 @@ const AnalysisScreen: React.FC<{
             ))}
           </ul>
         </div>
+        {analysis.year ? (
+          <div className="sm:row-span-2">
+            <YearPlanCard year={analysis.year} />
+          </div>
+        ) : (
         <div className="p-5 sm:p-6 rounded-3xl border border-teal-200/80 bg-teal-50/30">
           <h3 className="text-base font-bold text-[#10788b] mb-3 flex items-center gap-2">
             <span className="apple-emoji">🧭</span>
@@ -1754,6 +1987,7 @@ const AnalysisScreen: React.FC<{
           </ul>
           <p className="text-xs text-slate-500 mt-4 pt-3 border-t border-teal-200/60">You'll choose your Q1 focus next.</p>
         </div>
+        )}
       </div>
 
       {analysis.holdBack.length > 0 && (
@@ -1834,6 +2068,12 @@ const PdfUploadScreen: React.FC<{ onParsed: (p: ParsedPdf) => void; onBack: () =
           Prototype: preview with sample answers instead
         </button>
       </div>
+      <p className="text-center text-xs text-slate-500 mt-3">
+        Don't have the workbook yet?{' '}
+        <a href={WORKBOOK_URL} download="YLS3_Workbook.pdf" className="font-semibold text-[#10788b] hover:underline">
+          Download it here
+        </a>
+      </p>
       <div className="flex justify-start pt-8">
         <Button onClick={onBack} variant="secondary">
           <ArrowLeftIcon className="w-4 h-4" />
@@ -1864,17 +2104,45 @@ const SELECT_FIELDS: Partial<Record<keyof PlanAnswers, { value: string; label: s
 };
 const LONG_FIELDS: (keyof PlanAnswers)[] =['building', 'winsStory', 'strugglesStory', 'surpriseStory', 'focusRefined', 'assumptionText'];
 
+const TickChips: React.FC<{ label: string; items: string[] }> = ({ label, items }) =>
+  items.length ? (
+    <div className="p-4 rounded-2xl border border-slate-200/90 bg-slate-50/50">
+      <span className={RECAP_LABEL + ' mb-2'}>{label}</span>
+      <div className="flex flex-wrap gap-2">
+        {items.map((t) => (
+          <span key={t} className="inline-flex items-center px-3 py-1 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-800">
+            {t}
+          </span>
+        ))}
+      </div>
+    </div>
+  ) : null;
+
 const PdfConfirmScreen: React.FC<{
   parsed: ParsedPdf;
   onConfirm: (a: Partial<PlanAnswers>) => void;
   onBack: () => void;
 }> = ({ parsed, onConfirm, onBack }) => {
   const [draft, setDraft] = useState<Partial<PlanAnswers>>(parsed.answers);
+  const [showAll, setShowAll] = useState(false);
   const set = (key: keyof PlanAnswers, value: string) => setDraft((d) => ({ ...d, [key]: value }));
   const missingNow = PDF_REQUIRED_FIELDS.filter((f) => {
     const v = draft[f];
     return Array.isArray(v) ? v.length === 0 : !String(v || '').trim();
   });
+  const full = { ...EMPTY_ANSWERS, ...draft } as PlanAnswers;
+  const followUp = reflectOnYear(full).followUpQuestion;
+
+  const status = (key: keyof PlanAnswers) => {
+    const raw = draft[key];
+    const value = typeof raw === 'string' ? raw : '';
+    const missing = !value.trim() && PDF_REQUIRED_FIELDS.includes(key);
+    const thin = !missing && LONG_FIELDS.includes(key) && checkCompleteness(value, '').needsNudge;
+    return { value, missing, thin };
+  };
+  const flagged = CONFIRM_FIELDS.filter((k) => status(k).missing || status(k).thin);
+  const fine = CONFIRM_FIELDS.filter((k) => !flagged.includes(k));
+  const shown = showAll ? CONFIRM_FIELDS : flagged;
 
   const methodLabel =
     parsed.method === 'form-fields'
@@ -1882,6 +2150,11 @@ const PdfConfirmScreen: React.FC<{
       : parsed.method === 'text-match'
       ? 'Matched from your PDF text'
       : 'Prototype sample answers';
+
+  const listChips = Object.entries(full.list || {}).map(([k, real]) => {
+    const label = LIST_OPTIONS.find((o) => o.value === k)?.label || (k === 'own1' ? full.listOwnName1 : k === 'own2' ? full.listOwnName2 : k);
+    return `${label} · ${REAL_OPTIONS.find((r) => r.value === real)?.short || real}`;
+  });
 
   return (
     <div className="w-full max-w-2xl mx-auto py-6 sm:py-8 animate-fade-in">
@@ -1892,28 +2165,32 @@ const PdfConfirmScreen: React.FC<{
           Here's what we pulled from your PDF
         </h2>
         <p className="text-slate-500 mt-1.5 text-sm sm:text-base">
-          Check it looks right. Fix anything we got wrong, and fill any gaps.
+          {flagged.length ? 'Just check the answers below, then you’re good to go.' : 'Everything came through. Have a quick look, then carry on.'}
         </p>
       </div>
 
-      <div className="space-y-3 mb-6">
-        {CONFIRM_FIELDS.map((key) => {
-          const raw = draft[key];
-          const value = typeof raw === 'string' ? raw : '';
-          const isMissing = !value.trim() && PDF_REQUIRED_FIELDS.includes(key);
-          const isThin = !isMissing && LONG_FIELDS.includes(key) && checkCompleteness(value, '').needsNudge;
+      <button
+        type="button"
+        onClick={() => setShowAll(!showAll)}
+        className="w-full mb-3 p-4 rounded-2xl border border-slate-200/90 bg-white flex items-center justify-between text-left cursor-pointer hover:bg-slate-50"
+      >
+        <span className="text-sm font-bold text-slate-900">
+          <span className="text-[#10788b] mr-1.5">✓</span>
+          {fine.length} answers found
+        </span>
+        <span className="text-xs font-semibold text-[#10788b]">{showAll ? 'Hide' : 'Tap to check'}</span>
+      </button>
+
+      <div className="space-y-3 mb-3">
+        {shown.map((key) => {
+          const { value, missing, thin } = status(key);
           return (
-            <div
-              key={key}
-              className={`p-4 rounded-2xl border ${
-                isMissing ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200/90 bg-slate-50/50'
-              }`}
-            >
+            <div key={key} className={`p-4 rounded-2xl border ${missing ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200/90 bg-slate-50/50'}`}>
               <div className="flex items-center justify-between gap-2 mb-1.5">
                 <span className={RECAP_LABEL + ' mb-0'}>{FIELD_LABELS[key]}</span>
-                {isMissing && <span className="text-[11px] font-semibold text-amber-700">Missing — add it here</span>}
-                {isThin && <span className="text-[11px] font-semibold text-[#10788b]">Could you add a bit more?</span>}
-                {!isMissing && !isThin && <span className="text-[11px] font-semibold text-slate-400">✓ Found</span>}
+                {missing && <span className="text-[11px] font-semibold text-amber-700">Missing — add it here</span>}
+                {thin && <span className="text-[11px] font-semibold text-[#10788b]">Could you add a bit more?</span>}
+                {!missing && !thin && <span className="text-[11px] font-semibold text-slate-400">✓ Found</span>}
               </div>
               {SELECT_FIELDS[key] ? (
                 <select
@@ -1922,9 +2199,9 @@ const PdfConfirmScreen: React.FC<{
                   className="w-full px-3.5 py-2.5 rounded-xl text-sm bg-white border border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:border-[#10788b] focus:ring-[#10788b]/20"
                 >
                   <option value="">Choose one</option>
-                  {SELECT_FIELDS[key]!.map((s) => (
-                    <option key={s.value} value={s.value}>
-                      {s.label}
+                  {SELECT_FIELDS[key]!.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
                     </option>
                   ))}
                 </select>
@@ -1943,11 +2220,38 @@ const PdfConfirmScreen: React.FC<{
         })}
       </div>
 
+      {showAll && (
+        <div className="space-y-3 mb-3">
+          <TickChips label="What worked" items={(full.wins || []).map((w) => labelOf(WIN_OPTIONS, w))} />
+          <TickChips label="Where you struggled" items={(full.struggles || []).map((x) => labelOf(STRUGGLE_OPTIONS, x))} />
+          <TickChips label="What turned out differently" items={full.surprise ? [labelOf(SURPRISE_OPTIONS, full.surprise)] : []} />
+          <TickChips label="What you have going for you" items={(full.fuel || []).map((f) => labelOf(FUEL_OPTIONS, f))} />
+          <TickChips label="Your 2027 list" items={full.listNotSure ? ['Not sure yet'] : listChips} />
+          <TickChips label="Outside the business" items={(full.outside || []).map((o) => labelOf(OUTSIDE_OPTIONS, o))} />
+        </div>
+      )}
+
+      {followUp && (
+        <div className="p-5 sm:p-6 rounded-2xl border border-slate-200/90 bg-white mb-6 mt-3">
+          <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500 block mb-1.5">
+            <span className="apple-emoji mr-1">🤔</span> One question before we read between the lines
+          </span>
+          <p className="font-bold text-slate-900 text-sm sm:text-base mb-3">{followUp}</p>
+          <textarea
+            rows={2}
+            value={(draft.followUpAnswer as string) || ''}
+            onChange={(e) => set('followUpAnswer', e.target.value)}
+            placeholder="Optional — a sentence is plenty"
+            className={TEXTAREA}
+          />
+        </div>
+      )}
+
       <NavRow
         onBack={onBack}
         onNext={() => onConfirm(draft)}
         disabled={missingNow.length > 0}
-        nextLabel={missingNow.length > 0 ? `${missingNow.length} to fill` : 'Looks right'}
+        nextLabel={missingNow.length > 0 ? `${missingNow.length} to fill` : 'Read between the lines'}
       />
     </div>
   );
@@ -2028,6 +2332,31 @@ const ReviewScreen: React.FC<{
             </div>
           </div>
         )}
+        {(Object.keys(answers.list || {}).length > 0 || answers.listNotSure) && (
+          <div className={RECAP_CARD}>
+            <span className={RECAP_LABEL + ' mb-2'}>Your 2027 list</span>
+            <div className="flex flex-wrap gap-2">
+              {answers.listNotSure && Object.keys(answers.list || {}).length === 0 && chip('🧭', 'Not sure yet')}
+              {Object.entries(answers.list || {}).map(([k, real]) => {
+                const o = LIST_OPTIONS.find((x) => x.value === k);
+                const name = o?.label || (k === 'own1' ? answers.listOwnName1 : k === 'own2' ? answers.listOwnName2 : k) || 'My own';
+                const tag = REAL_OPTIONS.find((r) => r.value === real)?.short || real;
+                return chip(o?.emoji || '✏️', `${name} · ${tag}`);
+              })}
+            </div>
+            {answers.outside.length > 0 && (
+              <>
+                <span className={RECAP_LABEL + ' mt-3 mb-2'}>Outside the business</span>
+                <div className="flex flex-wrap gap-2">
+                  {answers.outside.map((v) => {
+                    const o = OUTSIDE_OPTIONS.find((x) => x.value === v);
+                    return chip(o?.emoji, o?.label || v);
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        )}
         <div className="p-4 rounded-2xl border border-teal-200/80 bg-teal-50/30">
           <span className={RECAP_LABEL + ' text-[#10788b]'}>Your Q1 focus</span>
           <p className="font-bold text-slate-900 text-sm sm:text-base">{answers.focusRefined || 'Not set yet'}</p>
@@ -2068,18 +2397,17 @@ const ReviewScreen: React.FC<{
 // ROADMAP (KCL story reveal structure)
 // ==========================================
 
-const ROADMAP_STEPS = ['Your 2026 read', 'Your Q1 focus', 'Your number', 'Your first week', 'Full roadmap'];
+const ROADMAP_STEPS = ['Your 2026', 'Your Q1 focus', 'Tracking progress', 'Your first week', 'Full roadmap'];
 
 const RoadmapScreen: React.FC<{
   roadmap: Roadmap | null;
   analysis: Analysis | null;
   loading: boolean;
   answers: PlanAnswers;
-  onPreviewPdf: () => void;
   onContinueToEmail: () => void;
   onReview: () => void;
   onReset: () => void;
-}> = ({ roadmap, analysis, loading, answers, onPreviewPdf, onContinueToEmail, onReview, onReset }) => {
+}> = ({ roadmap, analysis, loading, answers, onContinueToEmail, onReview, onReset }) => {
   const [step, setStep] = useState(0);
 
   if (loading) {
@@ -2126,11 +2454,11 @@ const RoadmapScreen: React.FC<{
     <div className="p-6 sm:p-7 rounded-3xl border border-slate-200/90 bg-white">
       <h3 className="text-base font-bold text-slate-900 mb-2 flex items-center gap-2">
         <span className="apple-emoji">🧩</span>
-        <span>What has to be true</span>
+        <span>What this depends on</span>
       </h3>
       <p className="text-sm sm:text-base text-slate-700 leading-relaxed mb-4">{roadmap.assumption}</p>
       <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[#10788b] block mb-1">🧪 Test it in January</span>
+        <span className="text-[11px] font-bold uppercase tracking-wider text-[#10788b] block mb-1">🧪 Check it early</span>
         <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{roadmap.testThisJanuary}</p>
       </div>
     </div>
@@ -2139,11 +2467,12 @@ const RoadmapScreen: React.FC<{
     <div className="p-6 sm:p-7 rounded-3xl border border-slate-200/90 bg-white">
       <h3 className="text-base font-bold text-slate-900 mb-3 flex items-center gap-2">
         <span className="apple-emoji">📊</span>
-        <span>One number to watch</span>
+        <span>Your key number for Q1</span>
       </h3>
       <p className="font-bold text-slate-900 text-sm sm:text-base">{roadmap.metric.metric}</p>
-      <p className="text-xs sm:text-sm text-slate-500 mt-2">
-        <span className="font-semibold text-slate-700">Keep it honest with: </span>
+      <p className="text-xs sm:text-sm text-slate-500 mt-1">Track this every week. If it's going up, your plan is working.</p>
+      <p className="text-xs sm:text-sm text-slate-500 mt-3">
+        <span className="font-semibold text-slate-700">But also keep an eye on: </span>
         {roadmap.metric.counter}
       </p>
       <p className="text-xs sm:text-sm text-slate-500 mt-3 pt-3 border-t border-slate-100">{roadmap.metric.why}</p>
@@ -2154,7 +2483,7 @@ const RoadmapScreen: React.FC<{
       <div className="p-6 sm:p-7 rounded-3xl border border-teal-200/80 bg-teal-50/30">
         <h3 className="text-base font-bold text-[#10788b] mb-3 flex items-center gap-2">
           <span className="apple-emoji">👀</span>
-          <span>Watch-outs</span>
+          <span>What could hold you back</span>
         </h3>
         <Bullets items={roadmap.watchOuts} mark="→" />
       </div>
@@ -2170,7 +2499,7 @@ const RoadmapScreen: React.FC<{
         <p className="text-sm sm:text-base text-slate-700 leading-relaxed">{roadmap.firstStep.action}</p>
       </div>
       <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[#10788b] block mb-1">🔀 Your if-then plan</span>
+        <span className="text-[11px] font-bold uppercase tracking-wider text-[#10788b] block mb-1">🔀 If things get in the way</span>
         <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">{roadmap.ifThen}</p>
       </div>
       {roadmap.checkInDate && (
@@ -2219,9 +2548,12 @@ const RoadmapScreen: React.FC<{
           </div>
           {analysis ? (
             <>
+              <ThreeLines lines={analysis.threeLines} />
               <div className="p-6 sm:p-7 rounded-3xl border border-slate-200/90 bg-slate-50/50">
+                <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500 block mb-2">What we noticed</span>
                 <p className="text-sm sm:text-base text-slate-800 leading-relaxed">{analysis.noticed}</p>
               </div>
+              <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500 block text-center -mb-3">Your strengths</span>
               <div className="flex flex-wrap justify-center gap-2">
                 {analysis.strengths.map((st) => (
                   <span
@@ -2239,7 +2571,7 @@ const RoadmapScreen: React.FC<{
               <Bullets items={roadmap.heard} />
             </div>
           )}
-          <SlideNav nextLabel="Your Q1 focus" />
+          <SlideNav nextLabel="Next" />
         </div>
       )}
 
@@ -2251,7 +2583,7 @@ const RoadmapScreen: React.FC<{
           </div>
           {FocusCard}
           {TestCard}
-          <SlideNav nextLabel="Your number" />
+          <SlideNav nextLabel="Next" />
         </div>
       )}
 
@@ -2263,7 +2595,7 @@ const RoadmapScreen: React.FC<{
           </div>
           {MetricCard}
           {WatchCard}
-          <SlideNav nextLabel="Your first week" />
+          <SlideNav nextLabel="Next" />
         </div>
       )}
 
@@ -2274,7 +2606,7 @@ const RoadmapScreen: React.FC<{
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">Start small, start this week</h2>
           </div>
           {WeekCard}
-          <SlideNav nextLabel="See full roadmap" />
+          <SlideNav nextLabel="Next" />
         </div>
       )}
 
@@ -2303,6 +2635,7 @@ const RoadmapScreen: React.FC<{
               </div>
             )}
           </div>
+          {analysis?.year && <YearPlanCard year={analysis.year} />}
           <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3 w-full sm:w-auto">
               <Button onClick={onReview} variant="secondary" className="flex-1 sm:flex-initial">
@@ -2314,12 +2647,9 @@ const RoadmapScreen: React.FC<{
               </Button>
             </div>
             <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
-              <Button onClick={onPreviewPdf} variant="outline" className="w-full sm:w-auto py-4 px-5">
-                <span className="apple-emoji text-base">📄</span>
-                <span>Preview PDF</span>
-              </Button>
               <Button onClick={onContinueToEmail} className="w-full sm:w-auto py-4 px-7">
-                <span>Email Me My Roadmap</span>
+                <span className="apple-emoji text-base">📄</span>
+                <span>Get My Roadmap PDF</span>
                 <ArrowRightIcon className="w-4 h-4" />
               </Button>
             </div>
@@ -2331,102 +2661,223 @@ const RoadmapScreen: React.FC<{
 };
 
 // ==========================================
-// EMAIL
+// GET YOUR ROADMAP: required email + consent, send answers, then download
 // ==========================================
+
+const OUTBOX_KEY = 'yls3-outbox-v1';
+
+const listForEmail = (a: PlanAnswers) =>
+  Object.entries(a.list || {})
+    .map(([k, real]) => {
+      const label = LIST_OPTIONS.find((o) => o.value === k)?.label || (k === 'own1' ? a.listOwnName1 : k === 'own2' ? a.listOwnName2 : k);
+      return label ? `${label} (${REAL_OPTIONS.find((r) => r.value === real)?.label || real})` : '';
+    })
+    .filter(Boolean)
+    .join('; ');
+
+/** Builds the Web3Forms payload: every answer + the roadmap as plain text (no attachment). */
+const buildSubmission = (a: PlanAnswers, roadmap: Roadmap | null, analysis: Analysis | null): Record<string, string> => ({
+  access_key: WEB3FORMS_KEY,
+  subject: `YLS3 roadmap: ${a.name || 'Founder'}${a.consent ? '' : ' (no consent to use for app improvements)'}`,
+  from_name: 'Yenko YLS3 app',
+  email: a.email,
+  name: a.name,
+  consent_to_improve_app: a.consent ? 'Yes' : 'No',
+  check_in_4_jan: a.checkIn ? 'Yes' : 'No',
+  route: a.route === 'pdf' ? 'PDF upload' : 'App',
+  stage: labelOf(STAGE_OPTIONS, a.stage),
+  industry: a.industry,
+  building: a.building,
+  wins: a.wins.map((w) => labelOf(WIN_OPTIONS, w)).join('; '),
+  wins_story: a.winsStory,
+  struggles: a.struggles.map((x) => labelOf(STRUGGLE_OPTIONS, x)).join('; '),
+  struggles_story: a.strugglesStory,
+  turned_out_differently: a.surprise ? labelOf(SURPRISE_OPTIONS, a.surprise) : '',
+  turned_out_differently_story: a.surpriseStory,
+  follow_up_answer: a.followUpAnswer,
+  fuel: a.fuel.map((f) => labelOf(FUEL_OPTIONS, f)).join('; '),
+  energy: a.energy,
+  hours: labelOf(HOURS_OPTIONS, a.hours),
+  list_2027: a.listNotSure ? 'Not sure yet' : listForEmail(a),
+  outside_business: a.outside.map((o) => labelOf(OUTSIDE_OPTIONS, o)).join('; '),
+  clarity: a.clarity,
+  q1_focus: roadmap?.focus || a.focusRefined,
+  depends_on: roadmap?.assumption || a.assumptionText,
+  check_it_early: roadmap?.testThisJanuary || '',
+  key_number: roadmap ? `${roadmap.metric.metric} (also watch: ${roadmap.metric.counter})` : '',
+  first_step: roadmap?.firstStep.action || '',
+  if_things_get_in_the_way: roadmap?.ifThen || '',
+  what_we_noticed: analysis?.noticed || '',
+  year_order: analysis?.year
+    ? [
+        analysis.year.grow && `Q1 grow: ${analysis.year.grow.label}`,
+        analysis.year.keep.length && `Keep ticking over: ${analysis.year.keep.map((k) => k.label).join(', ')}`,
+        analysis.year.q2 && `Q2: ${analysis.year.q2.label}`,
+        analysis.year.q3 && `Q3: ${analysis.year.q3.label}`,
+        analysis.year.background.length && `Background: ${analysis.year.background.map((k) => k.label).join(', ')}`,
+        analysis.year.later.length && `Later: ${analysis.year.later.map((k) => k.label).join(', ')}`,
+      ].filter(Boolean).join(' | ')
+    : '',
+});
+
+const readOutbox = (): Record<string, string>[] => {
+  try {
+    return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
+  } catch {
+    return [];
+  }
+};
+const writeOutbox = (items: Record<string, string>[]) => {
+  try {
+    localStorage.setItem(OUTBOX_KEY, JSON.stringify(items));
+  } catch {
+    /* ignore */
+  }
+};
+
+/** Sends everything waiting in the outbox. Anything that fails stays queued for the next try. */
+const flushOutbox = async (): Promise<boolean> => {
+  const pending = readOutbox();
+  if (!pending.length) return true;
+  const left: Record<string, string>[] = [];
+  for (const item of pending) {
+    try {
+      const res = await fetch('https://api.web3forms.com/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(item),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) left.push(item);
+    } catch {
+      left.push(item);
+    }
+  }
+  writeOutbox(left);
+  return left.length === 0;
+};
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const EmailScreen: React.FC<{
   answers: PlanAnswers;
   roadmap: Roadmap | null;
+  analysis: Analysis | null;
   onPreviewPdf: () => void;
   onComplete: () => void;
-  setEmail: (v: string) => void;
+  update: (p: Partial<PlanAnswers>) => void;
   onBack: () => void;
   onReset: () => void;
-}> = ({ answers, roadmap, onPreviewPdf, onComplete, setEmail, onBack, onReset }) => {
-  const [saved, setSaved] = useState(false);
-  const [sending, setSending] = useState(false);
+}> = ({ answers, roadmap, analysis, onPreviewPdf, onComplete, update, onBack, onReset }) => {
+  const [stage, setStage] = useState<'form' | 'done'>('form');
+  const [sendState, setSendState] = useState<'sending' | 'sent' | 'queued'>('sending');
+  const valid = EMAIL_RE.test(answers.email.trim());
+
+  // Keep retrying anything queued: when the connection comes back, and every 20 seconds.
+  useEffect(() => {
+    if (stage !== 'done' || sendState !== 'queued') return;
+    const retry = async () => {
+      if (await flushOutbox()) setSendState('sent');
+    };
+    window.addEventListener('online', retry);
+    const t = setInterval(retry, 20000);
+    return () => {
+      window.removeEventListener('online', retry);
+      clearInterval(t);
+    };
+  }, [stage, sendState]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!answers.email.trim() || sending) return;
-    setSending(true);
-    // PROTOTYPE: nothing is sent. Live: save answers + roadmap to the data store and email the PDF.
-    await new Promise((r) => setTimeout(r, 900));
-    setSending(false);
-    setSaved(true);
-    onComplete(); // finished — clear the saved session on this device
+    if (!valid) return;
+    writeOutbox([...readOutbox(), buildSubmission(answers, roadmap, analysis)]);
+    setStage('done');
+    setSendState('sending');
+    onPreviewPdf();
+    const ok = await flushOutbox();
+    setSendState(ok ? 'sent' : 'queued');
+    onComplete(); // finished — clear the saved session on this device (the outbox is kept until sent)
   };
+
+  if (stage === 'done') {
+    return (
+      <div className="w-full max-w-xl mx-auto py-8 sm:py-12 animate-fade-in text-center space-y-6">
+        <div className="text-6xl apple-emoji">🎉</div>
+        <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">You're locked in{answers.name ? `, ${answers.name}` : ''}!</h2>
+        <p className="text-slate-600 text-base max-w-md mx-auto">
+          Your roadmap is ready to download.{answers.checkIn ? " We'll check in on Monday 4th January." : ''}
+        </p>
+        <p className="text-xs text-slate-500">
+          {sendState === 'sending' && 'Saving your answers...'}
+          {sendState === 'sent' && '✓ Your answers are saved with the Yenko team.'}
+          {sendState === 'queued' && "No connection right now. We'll keep trying in the background, so keep this page open for a minute if you can."}
+        </p>
+        <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <Button onClick={onPreviewPdf} className="w-full sm:w-auto py-4 px-7">
+            <span className="apple-emoji">📄</span>
+            <span>Download My Roadmap</span>
+          </Button>
+          <Button onClick={onReset} variant="outline" className="w-full sm:w-auto">
+            <span>Start New</span>
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-xl mx-auto py-8 sm:py-12 animate-fade-in text-center">
-      {!saved ? (
-        <>
-          <div className="mb-8">
-            <div className="text-5xl apple-emoji mb-4">📄</div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight" style={{ textWrap: 'balance' }}>
-              Get your roadmap by email
-            </h2>
-            <p className="text-slate-500 mt-2 text-sm sm:text-base max-w-md mx-auto">
-              We'll send your Q1 roadmap PDF{answers.checkIn ? ' and check in on Monday 4th January' : ''}.
-            </p>
-          </div>
-          <form onSubmit={handleSubmit} className="space-y-4 max-w-md mx-auto">
-            <input
-              type="email"
-              required
-              value={answers.email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Your email (e.g. name@gmail.com)"
-              className="w-full px-5 py-4 bg-white text-slate-900 border border-slate-200/90 shadow-2xs rounded-2xl text-center focus:ring-4 focus:ring-[#10788b]/10 focus:border-[#10788b] outline-none text-base transition"
-            />
-            <Button type="submit" disabled={!answers.email.trim() || sending} className="w-full py-4 text-base">
-              <span>{sending ? 'Preparing your PDF...' : 'Send My Roadmap'}</span>
-              <span className="apple-emoji">🚀</span>
-            </Button>
-            {PROTOTYPE_MODE && <p className="text-xs text-slate-400">Prototype: no email is sent yet.</p>}
-          </form>
-          <div className="flex items-center justify-between max-w-md mx-auto pt-8 mt-6 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={onBack}
-              className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <ArrowLeftIcon className="w-3.5 h-3.5" />
-              <span>Back to Roadmap</span>
-            </button>
-            <button type="button" onClick={onReset} className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer">
-              Finish & Start New
-            </button>
-          </div>
-        </>
-      ) : (
-        <div className="py-8 space-y-6 animate-fade-in">
-          <div className="text-6xl apple-emoji">🎉</div>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-            You're locked in{answers.name ? `, ${answers.name}` : ''}!
-          </h2>
-          <p className="text-slate-600 text-base max-w-md mx-auto">
-            {PROTOTYPE_MODE
-              ? "In the live version your PDF lands in your inbox. Go and enjoy the rest of the evening."
-              : 'Your Q1 roadmap is on its way to your inbox. Go and enjoy the rest of the evening.'}
-          </p>
-          <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
-            {roadmap && (
-              <Button onClick={onPreviewPdf}>
-                <span className="apple-emoji">📄</span>
-                <span>Preview & Download PDF</span>
-              </Button>
-            )}
-            <Button onClick={onBack} variant="secondary">
-              <ArrowLeftIcon className="w-4 h-4" />
-              <span>View Roadmap</span>
-            </Button>
-            <Button onClick={onReset} variant="outline">
-              <span>Start New</span>
-            </Button>
-          </div>
-        </div>
-      )}
+      <div className="mb-8">
+        <div className="text-5xl apple-emoji mb-4">📄</div>
+        <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight" style={{ textWrap: 'balance' }}>
+          Get your roadmap
+        </h2>
+        <p className="text-slate-500 mt-2 text-sm sm:text-base max-w-md mx-auto">
+          Pop in your email to download your 2-page roadmap{answers.checkIn ? ' and get your check-in on 4th January' : ''}.
+        </p>
+      </div>
+      <form onSubmit={handleSubmit} className="space-y-4 max-w-md mx-auto text-left">
+        <input
+          id="email-input"
+          type="email"
+          required
+          value={answers.email}
+          onChange={(e) => update({ email: e.target.value })}
+          placeholder="Your email (e.g. name@gmail.com)"
+          className="w-full px-5 py-4 bg-white text-slate-900 border border-slate-200/90 shadow-2xs rounded-2xl text-center focus:ring-4 focus:ring-[#10788b]/10 focus:border-[#10788b] outline-none text-base transition"
+        />
+        <button
+          type="button"
+          onClick={() => update({ consent: !answers.consent })}
+          className={`w-full p-4 flex items-start gap-3 text-left ${CARD_BASE} ${answers.consent ? CARD_ON : CARD_OFF}`}
+          aria-pressed={answers.consent}
+        >
+          <Indicator on={answers.consent} multi />
+          <span className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+            Tick this box if you'd be happy for us to use your answers to help improve the quality of the Yenko app.
+          </span>
+        </button>
+        <Button type="submit" disabled={!valid} className="w-full py-4 text-base">
+          <span>Get My Roadmap</span>
+          <span className="apple-emoji">🚀</span>
+        </Button>
+        <p className="text-[11px] text-slate-400 text-center">
+          Your answers are saved on this device and sent to the Yenko team so we can check in.
+        </p>
+      </form>
+      <div className="flex items-center justify-between max-w-md mx-auto pt-8 mt-6 border-t border-slate-100">
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer inline-flex items-center gap-1.5"
+        >
+          <ArrowLeftIcon className="w-3.5 h-3.5" />
+          <span>Back to Roadmap</span>
+        </button>
+        <button type="button" onClick={onReset} className="text-xs font-semibold text-slate-500 hover:text-slate-900 cursor-pointer">
+          Start New
+        </button>
+      </div>
     </div>
   );
 };
