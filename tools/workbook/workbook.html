@@ -1,0 +1,206 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>YLS3 Pre-Lock In Workbook</title>
+<style>
+@font-face{font-family:"PJS";font-weight:400;src:url(FONTDIR/plus-jakarta-sans-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"PJS";font-weight:500;src:url(FONTDIR/plus-jakarta-sans-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"PJS";font-weight:600;src:url(FONTDIR/plus-jakarta-sans-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:"PJS";font-weight:700;src:url(FONTDIR/plus-jakarta-sans-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"PJS";font-weight:800;src:url(FONTDIR/plus-jakarta-sans-latin-800-normal.woff2) format("woff2")}
+@page{size:A4;margin:0}
+:root{--teal:#10788b;--teal-soft:#e7f3f5;--tint:#f4f9fa;--line:#d8e8eb;--ink:#0f172a;--body:#334155;--muted:#64748b}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#fff}
+body{font-family:"PJS",system-ui,sans-serif;color:var(--ink);-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:210mm;height:297mm;padding:34px 46px 28px;position:relative;overflow:hidden;page-break-after:always;background:#fff}
+.page:last-child{page-break-after:auto}
+.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.top img{height:30px}
+.eyebrow{font-size:10px;font-weight:700;letter-spacing:.06em;color:var(--teal);background:var(--teal-soft);padding:5px 10px;border-radius:999px}
+h1{font-size:27px;font-weight:800;letter-spacing:-.02em;line-height:1.1}
+.sub{font-size:12px;color:var(--muted);margin-top:4px}
+.headblock{margin-bottom:16px}
+.section{margin-top:14px}
+.sechead{display:flex;align-items:center;gap:9px;margin-bottom:8px}
+.num{width:22px;height:22px;border-radius:50%;background:var(--teal);color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.sectitle{font-size:14px;font-weight:700;color:var(--teal)}
+.q{margin-top:10px}
+.qt{font-size:12.5px;font-weight:700;color:var(--ink)}
+.hint{font-size:10.5px;color:var(--muted);margin-top:1px}
+.qrow{display:flex;align-items:baseline;gap:8px}
+.box{background:var(--tint);border:1px solid var(--line);border-radius:12px;margin-top:6px}
+.h1line{height:30px}.h2line{height:46px}.h3line{height:64px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pills{display:grid;gap:6px;margin-top:6px}
+.c2{grid-template-columns:repeat(2,1fr)}.c3{grid-template-columns:repeat(3,1fr)}.c4{grid-template-columns:repeat(4,1fr)}.c5{grid-template-columns:repeat(5,1fr)}.c6{grid-template-columns:repeat(6,1fr)}
+.pill{display:flex;align-items:center;gap:7px;height:26px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:#fff;font-size:10.5px;color:var(--body);white-space:nowrap}
+.tick{width:12px;height:12px;flex:none}
+.tick.sq{border-radius:3.5px}.tick.rd{border-radius:50%}
+.listtable{margin-top:6px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.lrow{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr;align-items:center;height:25px;padding:0 12px;font-size:10.5px;color:var(--body);border-top:1px solid #eaf2f4}
+.lrow:first-child{border-top:0}
+.lrow.head{background:var(--tint);font-weight:700;color:var(--muted);font-size:9.5px;height:24px}
+.lrow .c{display:flex;justify-content:center}
+.lrow .own{display:flex;align-items:center;gap:6px}
+.ownbox{height:18px;flex:1;background:var(--tint);border:1px solid var(--line);border-radius:7px}
+.foot{position:absolute;left:46px;right:46px;bottom:18px;display:flex;justify-content:space-between;font-size:9px;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<!-- PAGE 1 -->
+<div class="page">
+  <div class="top"><img src="LOGO" alt="Yenko"><span class="eyebrow">YLS3 · THE 2027 PRE-LOCK IN</span></div>
+  <div class="headblock">
+    <h1>Close 2026</h1>
+    <p class="sub">Part 1 of 2 · Look back on your year, honestly. Nobody's marking this.</p>
+  </div>
+
+  <div class="section">
+    <div class="sechead"><span class="num">1</span><span class="sectitle">About you</span></div>
+    <div class="split">
+      <div><p class="qt">Your first name</p><div class="box h1line" data-field="name" data-kind="text"></div></div>
+      <div><p class="qt">Your industry</p><div class="box h1line" data-field="industry" data-kind="text"></div></div>
+    </div>
+    <div class="q">
+      <p class="qt">Which stage are you at?</p>
+      <div class="pills c4">
+        <div class="pill"><span class="tick rd" data-field="stage" data-kind="radio" data-value="idea"></span>Shaping the idea</div>
+        <div class="pill"><span class="tick rd" data-field="stage" data-kind="radio" data-value="testing"></span>Testing with people</div>
+        <div class="pill"><span class="tick rd" data-field="stage" data-kind="radio" data-value="built"></span>First version out</div>
+        <div class="pill"><span class="tick rd" data-field="stage" data-kind="radio" data-value="selling"></span>Launched and selling</div>
+      </div>
+    </div>
+    <div class="q">
+      <p class="qt">What are you building?</p>
+      <p class="hint">Who is it for, and what problem does it solve?</p>
+      <div class="box h2line" data-field="building" data-kind="text" data-multi="1"></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="sechead"><span class="num">2</span><span class="sectitle">Look back on 2026</span></div>
+    <div class="q">
+      <div class="qrow"><p class="qt">What worked for you this year?</p><p class="hint">Tick up to 2</p></div>
+      <div class="pills c3">
+        <div class="pill"><span class="tick sq" data-field="wins.shipped" data-kind="check"></span>I shipped or launched something</div>
+        <div class="pill"><span class="tick sq" data-field="wins.customers" data-kind="check"></span>I got my first customers or users</div>
+        <div class="pill"><span class="tick sq" data-field="wins.audience" data-kind="check"></span>I grew an audience or content</div>
+        <div class="pill"><span class="tick sq" data-field="wins.network" data-kind="check"></span>I built a strong network</div>
+        <div class="pill"><span class="tick sq" data-field="wins.skill" data-kind="check"></span>I learned a skill that changed things</div>
+        <div class="pill"><span class="tick sq" data-field="wins.consistency" data-kind="check"></span>I kept going through a tough year</div>
+      </div>
+      <p class="hint" style="margin-top:8px">Tell us about one of them. What happened, and what made it work?</p>
+      <div class="box h3line" data-field="winsStory" data-kind="text" data-multi="1"></div>
+    </div>
+    <div class="q">
+      <div class="qrow"><p class="qt">Where did you struggle?</p><p class="hint">Tick up to 2</p></div>
+      <div class="pills c2">
+        <div class="pill"><span class="tick sq" data-field="struggles.priorities" data-kind="check"></span>Too many priorities at once</div>
+        <div class="pill"><span class="tick sq" data-field="struggles.time" data-kind="check"></span>Not enough time alongside work or study</div>
+        <div class="pill"><span class="tick sq" data-field="struggles.momentum" data-kind="check"></span>Momentum came and went</div>
+        <div class="pill"><span class="tick sq" data-field="struggles.focus" data-kind="check"></span>Not knowing what to focus on</div>
+        <div class="pill"><span class="tick sq" data-field="struggles.customers" data-kind="check"></span>Getting customers or attention</div>
+        <div class="pill"><span class="tick sq" data-field="struggles.money" data-kind="check"></span>Money or funding</div>
+        <div class="pill"><span class="tick sq" data-field="struggles.alone" data-kind="check"></span>Doing it all on my own</div>
+        <div class="pill"><span class="tick sq" data-field="struggles.energy" data-kind="check"></span>Energy and burnout</div>
+      </div>
+      <p class="hint" style="margin-top:8px">What happened? Just the facts, like you're telling a friend.</p>
+      <div class="box h3line" data-field="strugglesStory" data-kind="text" data-multi="1"></div>
+    </div>
+    <div class="q">
+      <div class="qrow"><p class="qt">What turned out differently than you expected?</p><p class="hint">Pick one</p></div>
+      <div class="pills c2">
+        <div class="pill"><span class="tick rd" data-field="surprise" data-kind="radio" data-value="customers-wanted"></span>Customers wanted something different</div>
+        <div class="pill"><span class="tick rd" data-field="surprise" data-kind="radio" data-value="took-longer"></span>It took longer than I planned</div>
+        <div class="pill"><span class="tick rd" data-field="surprise" data-kind="radio" data-value="cost-more"></span>It cost more than I expected</div>
+        <div class="pill"><span class="tick rd" data-field="surprise" data-kind="radio" data-value="less-capacity"></span>I had less time or energy than I thought</div>
+        <div class="pill"><span class="tick rd" data-field="surprise" data-kind="radio" data-value="better-than-expected"></span>Something worked better than expected</div>
+        <div class="pill"><span class="tick rd" data-field="surprise" data-kind="radio" data-value="people"></span>Plans changed because of other people</div>
+      </div>
+      <p class="hint" style="margin-top:8px">What did you expect, and what actually happened? Try "I thought... but actually..."</p>
+      <div class="box h3line" data-field="surpriseStory" data-kind="text" data-multi="1"></div>
+    </div>
+  </div>
+  <div class="foot"><span>Type into the boxes in Chrome, Edge, Preview or the free Adobe Reader, then save. Avoid "Print to PDF".</span><span>1 / 2</span></div>
+</div>
+
+<!-- PAGE 2 -->
+<div class="page">
+  <div class="top"><img src="LOGO" alt="Yenko"><span class="eyebrow">YLS3 · THE 2027 PRE-LOCK IN</span></div>
+  <div class="headblock">
+    <h1>Lock in 2027</h1>
+    <p class="sub">Part 2 of 2 · Start from what you have, then choose what comes first.</p>
+  </div>
+
+  <div class="section">
+    <div class="sechead"><span class="num">3</span><span class="sectitle">Your fuel</span></div>
+    <div class="qrow"><p class="qt">What do you already have going for you?</p><p class="hint">Tick all that apply</p></div>
+    <div class="pills c3">
+      <div class="pill"><span class="tick sq" data-field="fuel.skills" data-kind="check"></span>Skills I can use right now</div>
+      <div class="pill"><span class="tick sq" data-field="fuel.network" data-kind="check"></span>People I can call on</div>
+      <div class="pill"><span class="tick sq" data-field="fuel.audience" data-kind="check"></span>An audience or following</div>
+      <div class="pill"><span class="tick sq" data-field="fuel.customers" data-kind="check"></span>Existing customers or users</div>
+      <div class="pill"><span class="tick sq" data-field="fuel.savings" data-kind="check"></span>Some budget or savings</div>
+      <div class="pill"><span class="tick sq" data-field="fuel.industry" data-kind="check"></span>Experience in my industry</div>
+      <div class="pill"><span class="tick sq" data-field="fuel.team" data-kind="check"></span>A team or collaborator</div>
+    </div>
+    <div class="q">
+      <p class="qt">How's your energy going into January?</p>
+      <div class="pills c5">
+        <div class="pill"><span class="tick rd" data-field="energy" data-kind="radio" data-value="1"></span>1 Running on empty</div>
+        <div class="pill"><span class="tick rd" data-field="energy" data-kind="radio" data-value="2"></span>2 Tired</div>
+        <div class="pill"><span class="tick rd" data-field="energy" data-kind="radio" data-value="3"></span>3 Okay</div>
+        <div class="pill"><span class="tick rd" data-field="energy" data-kind="radio" data-value="4"></span>4 Good</div>
+        <div class="pill"><span class="tick rd" data-field="energy" data-kind="radio" data-value="5"></span>5 Fired up</div>
+      </div>
+    </div>
+    <div class="q">
+      <p class="qt">Realistically, how many hours a week can you give it in Q1?</p>
+      <div class="pills c4">
+        <div class="pill"><span class="tick rd" data-field="hours" data-kind="radio" data-value="under-5"></span>Under 5 hours</div>
+        <div class="pill"><span class="tick rd" data-field="hours" data-kind="radio" data-value="5-10"></span>5 to 10 hours</div>
+        <div class="pill"><span class="tick rd" data-field="hours" data-kind="radio" data-value="10-20"></span>10 to 20 hours</div>
+        <div class="pill"><span class="tick rd" data-field="hours" data-kind="radio" data-value="20-plus"></span>20+ hours</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="sechead"><span class="num">4</span><span class="sectitle">Look ahead</span></div>
+    <div class="qrow"><p class="qt">What's on your 2027 list?</p><p class="hint">For each thing you want to make happen, pick how real it is. Leave the rest blank.</p></div>
+    <div class="listtable">
+      <div class="lrow head"><span></span><span class="c">Already started</span><span class="c">Wanted it for a while</span><span class="c">New idea</span></div>
+      <!-- LISTROWS -->
+    </div>
+    <div class="pills" style="grid-template-columns:max-content;margin-top:6px">
+      <div class="pill"><span class="tick sq" data-field="listNotSure" data-kind="check"></span>Not sure yet? Tick here and we'll help you figure it out</div>
+    </div>
+    <div class="q">
+      <div class="qrow"><p class="qt">Anything outside the business that matters in 2027?</p><p class="hint">Optional</p></div>
+      <div class="pills c6">
+        <div class="pill"><span class="tick sq" data-field="outside.health" data-kind="check"></span>Health</div>
+        <div class="pill"><span class="tick sq" data-field="outside.faith" data-kind="check"></span>Faith</div>
+        <div class="pill"><span class="tick sq" data-field="outside.family" data-kind="check"></span>Family</div>
+        <div class="pill"><span class="tick sq" data-field="outside.job" data-kind="check"></span>Job or career</div>
+        <div class="pill"><span class="tick sq" data-field="outside.study" data-kind="check"></span>Study</div>
+        <div class="pill"><span class="tick sq" data-field="outside.home" data-kind="check"></span>Moving home</div>
+      </div>
+    </div>
+    <div class="q">
+      <p class="qt">Your one focus for Q1</p>
+      <p class="hint">By 31st March 2027, I will have...</p>
+      <div class="box h2line" data-field="focusRefined" data-kind="text" data-multi="1"></div>
+    </div>
+    <div class="q">
+      <p class="qt">What does your focus depend on?</p>
+      <p class="hint">Every plan rests on a few things going right. Which feels least certain? e.g. people will pay, I can reach them, I'll have the time</p>
+      <div class="box h2line" data-field="assumptionText" data-kind="text" data-multi="1"></div>
+    </div>
+  </div>
+  <div class="foot"><span>Done? Save this file, then choose "Upload my template" in the Yenko app.</span><span>2 / 2</span></div>
+</div>
+</body>
+</html>
